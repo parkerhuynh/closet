@@ -1,0 +1,54 @@
+{
+  "name": "closet",
+  "version": "1.0.0",
+  "description": "Your closet as a browsable catalog, with outfits for the weather and your calendar.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/lib.test.js",
+    "test:app": "node test/app.mjs",
+    "dist": "electron-builder --mac --publish never"
+  },
+  "author": "Parker",
+  "dependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
+    "ical.js": "^2.2.1",
+    "tesseract.js": "^7.0.0"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "type": "module",
+  "productName": "Closet",
+  "private": true,
+  "build": {
+    "appId": "local.closet.app",
+    "productName": "Closet",
+    "asar": false,
+    "files": [
+      "main.js",
+      "preload.cjs",
+      "lib",
+      "ui",
+      "package.json",
+      "!node_modules/@tesseract.js-data/eng/4.0.0/**"
+    ],
+    "mac": {
+      "category": "public.app-category.lifestyle",
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "artifactName": "Closet-${arch}.${ext}",
+      "sign": {
+        "identity": "-"
+      }
+    }
+  }
+}

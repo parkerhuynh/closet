@@ -1,0 +1,384 @@
+import { h, call, toast } from './dom.js';
+import { openPhoto, shrink, cutOut, readColors, toBytes, readTag } from './photo.js';
+import { TYPES, CATEGORIES, COLORS, PATTERNS, FITS, MATERIALS, OCCASIONS, typeOf } from '../lib/taxonomy.js';
+import { guess, parseLabel, parseProduct } from '../lib/read.js';
+import { suggest, traits, learned, outfitKey, RULES } from '../lib/outfits.js';
+import { occasionFor } from '../lib/events.js';
+
+const $ = id => document.getElementById(id);
+let db = { version: 1, items: [], feedback: [], settings: { units: 'F', city: null, calendars: [], eventOccasions: {} } };
+const byId = id => db.items.find(i => i.id === id);
+const ownBrands = () => [...new Set(db.items.map(i => i.brand).filter(Boolean))];
+const save = () => call('save', db).catch(e => toast(`Not saved. ${e.message}`));
+const wears = item => db.feedback.filter(f => f.kind === 'wear' && f.items.includes(item.id)).length;
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const photo = (item, alt = item.name) => item.photo ? h('img', { src: `/photos/${item.photo}`, alt, loading: 'lazy' }) : h('span', { className: 'nophoto' }, item.name);
+const go = hash => { location.hash = hash; };
+const money = n => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
+
+// ---------- Closet ----------
+
+const FACETS = {
+  Category: i => [CATEGORIES[typeOf(i).slot]], Type: i => [i.type], Color: i => i.colors, Size: i => [i.size], Use: i => i.uses, Brand: i => [i.brand],
+  Material: i => i.materials, Pattern: i => [i.pattern], Fit: i => [i.fit], Tag: i => i.tags,
+};
+const SORTS = {
+  'Newest': (a, b) => b.added.localeCompare(a.added), 'Most worn': (a, b) => wears(b) - wears(a), 'Least worn': (a, b) => wears(a) - wears(b),
+  'Brand': (a, b) => (a.brand ?? '~').localeCompare(b.brand ?? '~'), 'Price (high to low)': (a, b) => (b.price ?? -1) - (a.price ?? -1),
+};
+const view = { sort: 'Newest', filters: {}, open: new Set(['Category']), favorites: false };
+const facet = (name, item) => (FACETS[name](item) ?? []).filter(Boolean);
+const matches = (item, except) => {
+  if (view.favorites && !item.favorite) return false;
+  const words = $('search').value.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length) {
+    const text = [item.name, item.notes, ...Object.keys(FACETS).flatMap(f => facet(f, item))].join(' ').toLowerCase();
+    if (!words.every(w => text.includes(w))) return false;
+  }
+  return Object.entries(view.filters).every(([name, set]) => name === except || !set.size || facet(name, item).some(v => set.has(v)));
+};
+const only = (name, value) => { view.filters = { [name]: new Set([value]) }; view.open.add(name); view.favorites = false; $('search').value = ''; if (location.hash === '#/closet') render(); else go('#/closet'); };
+const SIZES = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', 'XXXL', '3XL'];
+const bySize = (a, b) => (SIZES.indexOf(a) - SIZES.indexOf(b)) || a.localeCompare(b, undefined, { numeric: true });
+
+function intro(title, text, right) { return h('div', { className: 'intro' }, h('h1', {}, title), h('p', {}, text), h('div', {}, right)); }
+
+function closetPage() {
+  const items = db.items.filter(i => matches(i)).sort(SORTS[view.sort]);
+  const picked = Object.entries(view.filters).flatMap(([, s]) => [...s]);
+  const top = name => {
+    const n = {}; db.items.forEach(i => facet(name, i).forEach(v => { n[v] = (n[v] ?? 0) + 1; }));
+    return Object.keys(n).sort((a, b) => n[b] - n[a]).slice(0, 3).flatMap((v, i, all) => [i ? (i === all.length - 1 ? ' and ' : ', ') : '', h('button', { className: 'link', onclick: () => only(name, v) }, v)]);
+  };
+  const filtered = picked.length || view.favorites || $('search').value.trim();
+  const clear = () => { view.filters = {}; view.favorites = false; $('search').value = ''; render(); };
+  const summary = !db.items.length ? 'Nothing here yet. Add photos of your clothes, their tags, or links to where you bought them.'
+    : filtered ? [plural(items.length, 'piece'), ' of ', String(db.items.length), '. ', h('button', { className: 'link', onclick: clear }, 'Show everything')]
+      : ['Mostly ', top('Type'), ' in ', top('Color'), top('Brand').length ? ['. Brands include ', top('Brand')] : '', '.'];
+  const group = name => {
+    const n = new Map(); db.items.filter(i => matches(i, name)).forEach(i => facet(name, i).forEach(v => n.set(v, (n.get(v) ?? 0) + 1)));
+    const set = view.filters[name] ??= new Set();
+    set.forEach(v => { if (!n.has(v)) n.set(v, 0); });
+    if (!n.size) return null;
+    const order = name === 'Category' ? Object.values(CATEGORIES) : null;
+    const values = [...n.keys()].sort(name === 'Size' ? bySize : order ? (a, b) => order.indexOf(a) - order.indexOf(b) : (a, b) => n.get(b) - n.get(a) || a.localeCompare(b));
+    const open = view.open.has(name);
+    return h('li', {}, h('button', { 'aria-expanded': String(open), onclick: () => { open ? view.open.delete(name) : view.open.add(name); render(); } }, name, !open && set.size ? h('span', { className: 'count' }, String(set.size)) : null),
+      open && h('ul', {}, values.map(v => h('li', {}, h('button', { className: set.has(v) ? 'on' : '', 'aria-pressed': String(set.has(v)), onclick: () => { set.has(v) ? set.delete(v) : set.add(v); render(); } },
+        name === 'Color' && swatch(v), v, h('span', { className: 'count' }, String(n.get(v))))))));
+  };
+  return h('div', { className: 'page' },
+    intro(picked.length === 1 ? picked[0] : 'Closet', summary, plural(items.length, 'item')),
+    h('aside', { className: 'side', 'aria-label': 'Sort and filter' },
+      h('ul', {}, Object.keys(SORTS).map(s => h('li', {}, h('button', { className: s === view.sort ? 'on' : '', 'aria-pressed': String(s === view.sort), onclick: () => { view.sort = s; render(); } }, s)))),
+      h('ul', {}, Object.keys(FACETS).map(group), db.items.some(i => i.favorite) && h('li', {}, h('button', { className: view.favorites ? 'on' : '', 'aria-pressed': String(view.favorites), onclick: () => { view.favorites = !view.favorites; render(); } }, 'Favorites')))),
+    h('div', { className: 'grid' }, items.length ? items.map(i => h('button', { className: 'cell', onclick: () => go(`#/item/${i.id}`) },
+      h('span', { className: 'head' }, h('span', {}, i.size || '–'), h('span', {}, [i.brand && !i.name.toLowerCase().includes(i.brand.toLowerCase()) ? i.brand : '', i.name].filter(Boolean).join(' ')), h('span', {}, wears(i) ? `${wears(i)}×` : i.favorite ? '♥' : '')), photo(i, '')))
+      : h('div', { className: 'empty' }, db.items.length ? 'No pieces match.' : [h('p', {}, 'Your closet is empty.'), h('button', { className: 'btn main', onclick: () => go('#/add') }, 'Add clothes')])));
+}
+const swatch = c => { const s = h('span', { className: 'chip' }); s.style.background = COLORS[c]?.hex; return s; };
+
+function itemPage(id) {
+  const i = byId(id);
+  if (!i) return h('div', { className: 'page' }, intro('Not found', 'This piece is no longer in your closet.'));
+  const tag = (name, values) => values?.filter(Boolean).length ? [h('dt', {}, name), h('dd', {}, values.filter(Boolean).map(v => h('button', { className: 'link', onclick: () => only(name, v) }, v)))] : null;
+  const n = wears(i);
+  const remove = h('button', { onclick: () => { remove.replaceWith(h('span', { className: 'row' }, 'Delete for good?', h('button', { className: 'link', onclick: async () => {
+    db.items = db.items.filter(x => x !== i); await save(); [i.photo, i.tagPhoto].filter(Boolean).forEach(p => call('deletePhoto', p)); go('#/closet'); toast(`Deleted ${i.name}`);
+  } }, 'Yes, delete'), h('button', { onclick: () => render() }, 'Keep it'))); } }, 'Delete');
+  return h('div', { className: 'page' }, h('article', { className: 'item' },
+    h('div', { className: 'stage' }, photo(i)),
+    h('div', { className: 'facts' },
+      i.brand && h('button', { onclick: () => only('Brand', i.brand) }, i.brand), h('h1', {}, i.name),
+      h('div', { className: 'row' }, h('button', { className: 'btn main', onclick: () => { day.must = i.id; const uses = i.uses?.length ? i.uses : typeOf(i).uses; if (uses.length && !uses.includes(day.occasion)) { day.occasion = uses[0]; day.event = null; } go('#/today'); } }, 'Build an outfit around this'),
+        h('button', { className: 'btn', 'aria-pressed': String(!!i.favorite), onclick: () => { i.favorite = !i.favorite; save(); render(); } }, i.favorite ? '♥ Favorite' : 'Favorite')),
+      h('dl', {}, tag('Type', [i.type]), tag('Color', i.colors), tag('Size', [i.size]), tag('Use', i.uses), tag('Material', i.materials), tag('Pattern', [i.pattern]), tag('Fit', [i.fit]), tag('Tag', i.tags),
+        i.care && [h('dt', {}, 'Care'), h('dd', {}, i.care)], i.notes && [h('dt', {}, 'Notes'), h('dd', {}, i.notes)],
+        i.price && [h('dt', {}, 'Price'), h('dd', {}, n ? `${money(i.price)}, or ${money(+(i.price / n).toFixed(2))} per wear` : money(i.price))],
+        h('dt', {}, 'Worn'), h('dd', {}, n ? plural(n, 'time') : 'Not yet'), i.link && [h('dt', {}, 'Link'), h('dd', {}, h('a', { href: i.link, target: '_blank' }, new URL(i.link).hostname.replace('www.', '')))]),
+      i.tagPhoto && h('img', { src: `/photos/${i.tagPhoto}`, alt: 'Photo of the tag', width: 180 }),
+      h('div', { className: 'row' }, h('button', { onclick: () => { queue = [{ id: i.id, fields: structuredClone(i), photo: i.photo && { src: `/photos/${i.photo}` }, tag: i.tagPhoto && { src: `/photos/${i.tagPhoto}` } }]; go('#/edit'); } }, 'Edit'), remove))));
+}
+
+// ---------- Adding and editing ----------
+
+let queue = [], total = 0;
+const blank = () => ({ name: '', brand: '', type: '', colors: [], size: '', uses: [], materials: [], pattern: 'Solid', fit: 'Regular', tags: [], notes: '' });
+const merge = (fields, found) => {
+  for (const [k, v] of Object.entries(found)) if (!fields[k]?.length || (k === 'pattern' && fields[k] === 'Solid') || (k === 'fit' && fields[k] === 'Regular')) fields[k] = v;
+  if (fields.type && !fields.uses.length) fields.uses = [...(TYPES[fields.type]?.uses ?? [])];
+};
+const show = async c => { const blob = await new Promise(r => c.toBlob(r, 'image/png')); return URL.createObjectURL(blob); };
+
+async function setPhoto(draft, bytes, setColors = true) {
+  const full = shrink(await openPhoto(bytes)), cut = cutOut(full);
+  draft.photo = { full, cut, use: cut ?? full, src: await show(cut ?? full) };
+  if (setColors) draft.fields.colors = readColors(cut ?? full, !!cut);
+}
+async function setTag(draft, bytes) {
+  const img = shrink(await openPhoto(bytes), 1600);
+  draft.tag = { use: img, src: await show(img) };
+  const found = parseLabel(await readTag(img), ownBrands());
+  merge(draft.fields, found);
+  return Object.keys(found);
+}
+async function fromPhotos(files, asTag) {
+  const failed = [];
+  for (const [n, f] of files.entries()) {
+    status(files.length > 1 ? `Reading photo ${n + 1} of ${files.length}…` : 'Reading the photo…');
+    const draft = { fields: blank() };
+    try {
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      if (asTag) { if (!(await setTag(draft, bytes)).length) draft.note = "No details could be read from that tag. A closer, sharper photo helps, or fill them in here."; }
+      else {
+        merge(draft.fields, guess(f.name.replace(/\.\w+$/, '').replace(/[-_]+/g, ' '), ownBrands()));
+        await setPhoto(draft, bytes);
+      }
+      queue.push(draft);
+    } catch (e) { failed.push(f.name); console.error(e); }
+  }
+  status('');
+  if (failed.length) toast(`Couldn't open ${failed.join(', ')}`);
+  if (queue.length) { total = queue.length; go('#/edit'); }
+}
+async function fromLink(link) {
+  status('Opening the page…');
+  try {
+    const page = await call('readPage', link.trim()), product = parseProduct(page, ownBrands());
+    const draft = { fields: blank() };
+    merge(draft.fields, product.item);
+    status('Getting the photo…');
+    try { await setPhoto(draft, await call('fetchPhoto', product.photo, page.url), !draft.fields.colors.length); } catch (e) { draft.note = e.message; }
+    queue = [draft]; total = 1; go('#/edit');
+  } catch (e) { status(e.message, true); }
+}
+const status = (text, bad) => { const el = $('status'); if (el) { el.textContent = text; el.className = bad ? 'error' : 'busy'; } document.querySelectorAll('.ways .btn').forEach(b => { b.disabled = !!text && !bad; }); };
+const filePick = (label, multiple, use, cls = 'btn') => { const input = h('input', { type: 'file', accept: 'image/*,.heic,.heif', multiple, onchange: () => { const files = [...input.files]; input.value = ''; if (files.length) use(files); } }); return h('label', { className: cls }, label, input); };
+
+function addPage() {
+  const link = h('input', { className: 'line', type: 'url', placeholder: 'https://', 'aria-label': 'Product link', required: true });
+  const ways = h('div', { className: 'ways' },
+    h('section', {}, h('h2', {}, 'Photos of clothes'), h('p', {}, 'Choose one or a whole batch, or drag them here. Lay each piece flat or hang it against a plain wall so the background can be removed.'), filePick('Choose photos', true, f => fromPhotos(f))),
+    h('section', {}, h('h2', {}, 'Photo of a tag'), h('p', {}, 'Size, fabric, brand and care are read from the label. You can add a photo of the piece on the next screen.'), filePick('Choose a tag photo', false, f => fromPhotos(f, true))),
+    h('section', {}, h('h2', {}, 'Link'), h('p', {}, 'Paste the product page from the shop. The photo, name, brand and color come with it.'),
+      h('form', { onsubmit: e => { e.preventDefault(); fromLink(link.value); }, noValidate: true }, link, h('button', { className: 'btn' }, 'Get details'))));
+  ways.addEventListener('dragover', e => { e.preventDefault(); ways.classList.add('over'); });
+  ways.addEventListener('dragleave', () => ways.classList.remove('over'));
+  ways.addEventListener('drop', e => { e.preventDefault(); ways.classList.remove('over'); const files = [...e.dataTransfer.files]; if (files.length) fromPhotos(files); });
+  return h('div', { className: 'page' }, intro('Add clothes', 'Everything stays on this computer.', h('span', { id: 'status', className: 'busy', role: 'status' })), ways);
+}
+
+function editPage() {
+  const draft = queue[0];
+  if (!draft) { go('#/add'); return h('div'); }
+  const f = draft.fields, again = () => { const y = scrollY; render(); scrollTo(0, y); };
+  const text = (key, label, extra = {}) => h('label', { className: 'field' }, h('span', {}, label), h('input', { value: f[key] ?? '', oninput: e => { f[key] = e.target.value; }, ...extra }));
+  const select = (key, label, options, change) => h('label', { className: 'field' }, h('span', {}, label), h('select', { onchange: e => { f[key] = e.target.value; change?.(); } }, options));
+  const picks = (key, label, options, mark) => h('fieldset', { className: 'field' }, h('legend', {}, label), h('div', { className: 'picks' }, options.map(o => h('button', { type: 'button', 'aria-pressed': String((f[key] ?? []).includes(o)), onclick: e => {
+    const set = new Set(f[key] ?? []); set.has(o) ? set.delete(o) : set.add(o); f[key] = [...set]; e.currentTarget.setAttribute('aria-pressed', String(set.has(o))); } }, mark?.(o), o))));
+  const next = () => { queue.shift(); if (queue.length) { again(); scrollTo(0, 0); } else { go('#/closet'); } };
+  const submit = async e => {
+    e.preventDefault();
+    if (!f.type) { toast('Choose a type so outfits can use this piece'); e.target.querySelector('select').focus(); return; }
+    const button = e.target.querySelector('.main'); button.disabled = true;
+    try {
+      const old = draft.id && byId(draft.id), item = { ...f, id: draft.id ?? crypto.randomUUID(), added: old?.added ?? new Date().toISOString() };
+      for (const [key, pic] of [['photo', draft.photo], ['tagPhoto', draft.tag]]) if (pic?.use) item[key] = await call('savePhoto', await toBytes(pic.use));
+      item.name = (f.name || [f.colors[0], f.type].filter(Boolean).join(' ')).trim();
+      item.brand = f.brand?.trim(); item.size = f.size?.trim();
+      item.price = parseFloat(f.price) > 0 ? parseFloat(f.price) : undefined;
+      item.tags = [...new Set((typeof f.tags === 'string' ? f.tags.split(',') : f.tags ?? []).map(t => t.trim()).filter(Boolean))];
+      if (old) db.items[db.items.indexOf(old)] = item; else db.items.push(item);
+      await call('save', db);
+      if (old) [[old.photo, item.photo], [old.tagPhoto, item.tagPhoto]].forEach(([a, b]) => { if (a && a !== b) call('deletePhoto', a); });
+      toast(old ? 'Saved' : `Added ${item.name}`);
+      next();
+    } catch (err) { toast(`Not saved. ${err.message}`); button.disabled = false; }
+  };
+  const work = async (el, label, job) => { el.firstChild.textContent = label; try { await job(); } catch (e) { toast(e.message); } again(); };
+  const tagBtn = filePick(draft.tag ? 'Read another tag' : 'Read a tag photo', false, ([file]) => work(tagBtn, 'Reading…', async () => { const found = await setTag(draft, new Uint8Array(await file.arrayBuffer())); toast(found.length ? `Read from the tag: ${found.map(k => k === 'materials' ? 'material' : k).join(', ')}` : 'No details could be read. Try a closer, sharper photo.'); }));
+  const picBtn = filePick(draft.photo ? 'Replace photo' : 'Add a photo of the piece', false, ([file]) => work(picBtn, 'Reading…', async () => setPhoto(draft, new Uint8Array(await file.arrayBuffer()), !f.colors.length)));
+  const p = draft.photo;
+  const slots = Object.entries(CATEGORIES).map(([slot, label]) => h('optgroup', { label }, Object.keys(TYPES).filter(t => TYPES[t].slot === slot).map(t => h('option', { value: t, selected: t === f.type }, t))));
+  const plain = (options, key) => options.map(o => h('option', { value: o, selected: o === f[key] }, o));
+  const n = total - queue.length + 1;
+  return h('div', { className: 'page' }, h('article', { className: 'item' },
+    h('div', { className: 'stage' }, p ? h('img', { src: p.src, alt: 'Photo of the piece' }) : draft.tag ? h('img', { src: draft.tag.src, alt: 'Photo of the tag' }) : h('span', { className: 'quiet' }, 'No photo yet'),
+      h('div', { className: 'row tools' }, p?.cut && h('button', { type: 'button', onclick: async () => { p.use = p.use === p.cut ? p.full : p.cut; p.src = await show(p.use); again(); } }, p.use === p.cut ? 'Keep background' : 'Remove background'), picBtn, tagBtn)),
+    h('div', { className: 'facts' }, h('form', { onsubmit: submit },
+      h('div', { className: 'row' }, h('h2', {}, draft.id ? 'Edit' : total > 1 ? `New piece, ${n} of ${total}` : 'New piece')), draft.note && h('p', { className: 'error' }, draft.note),
+      select('type', 'Type', [h('option', { value: '', selected: !f.type }, 'Choose…'), slots], () => { f.uses = [...TYPES[f.type]?.uses ?? []]; again(); }),
+      picks('colors', 'Color', Object.keys(COLORS), swatch),
+      h('div', { className: 'two' }, text('name', 'Name', { placeholder: [f.colors[0], f.type].filter(Boolean).join(' ') }), text('brand', 'Brand', { list: 'brands' })), h('datalist', { id: 'brands' }, ownBrands().map(b => h('option', { value: b }))),
+      h('div', { className: 'two' }, text('size', 'Size'), text('price', 'Price', { inputmode: 'decimal' })),
+      picks('uses', 'Use', Object.keys(OCCASIONS)),
+      h('div', { className: 'two' }, select('fit', 'Fit', plain(FITS, 'fit')), select('pattern', 'Pattern', plain(PATTERNS, 'pattern'))),
+      picks('materials', 'Material', MATERIALS),
+      h('label', { className: 'field' }, h('span', {}, 'Your own tags, separated by commas'), h('input', { value: Array.isArray(f.tags) ? f.tags.join(', ') : f.tags, placeholder: 'vintage, gift, summer', oninput: e => { f.tags = e.target.value; } })),
+      text('notes', 'Notes'),
+      h('div', { className: 'row' }, h('button', { className: 'btn main' }, draft.id ? 'Save changes' : 'Add to closet'), h('button', { type: 'button', onclick: next }, draft.id ? 'Cancel' : total > 1 ? 'Skip this one' : 'Discard'))))));
+}
+
+// ---------- Today ----------
+
+const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const day = { date: dayKey(), occasion: null, event: null, must: null, skip: new Set(), known: dayKey() };
+const world = { weather: null, weatherError: '', events: [], calendarErrors: [], at: 0, loading: false };
+const dateOf = key => new Date(`${key}T12:00:00`);
+const temp = f => db.settings.units === 'C' ? `${Math.round((f - 32) * 5 / 9)}°C` : `${Math.round(f)}°F`;
+
+async function refreshWorld(force) {
+  if (world.loading || (!force && Date.now() - world.at < 30 * 60e3)) return;
+  world.loading = true;
+  const from = new Date(); from.setHours(0, 0, 0, 0);
+  const to = new Date(from); to.setDate(to.getDate() + 7);
+  const { city, calendars } = db.settings, events = [], errors = [];
+  await Promise.all([
+    city ? call('forecast', city).then(w => { world.weather = w; world.weatherError = ''; }, () => { world.weatherError = "The forecast couldn't be loaded, so outfits aren't matched to the weather."; }) : (world.weather = null, world.weatherError = ''),
+    ...calendars.map(c => call('calendar', c.url, from.toISOString(), to.toISOString()).then(e => events.push(...e), e => errors.push(`${c.name}: ${e.message}`))),
+  ]);
+  world.events = events.sort((a, b) => a.start.localeCompare(b.start)); world.calendarErrors = errors; world.at = Date.now(); world.loading = false;
+  if (location.hash === '#/today') render();
+}
+const eventsOn = key => { const a = new Date(`${key}T00:00:00`), b = new Date(a); b.setDate(b.getDate() + 1); return world.events.filter(e => new Date(e.start) < b && (new Date(e.end) > a || new Date(e.start) >= a)); };
+const eventId = e => e.start + e.title;
+
+function weatherFor(key, event) {
+  const hours = world.weather?.[key];
+  if (!hours?.length) return null;
+  const now = key === dayKey() ? new Date().getHours() : 0;
+  let from = Math.max(8, Math.min(now, 20)), to = 21;
+  if (event && !event.allDay) { from = dayKey(new Date(event.start)) === key ? new Date(event.start).getHours() : 0; to = dayKey(new Date(event.end)) === key ? new Date(event.end).getHours() : 23; }
+  let span = hours.filter(x => x.hour >= from && x.hour <= to);
+  if (!span.length) span = hours;
+  const feels = span.map(x => x.feels), low = Math.min(...feels), high = Math.max(...feels), rain = Math.max(...span.map(x => x.rain));
+  return { tempF: 0.6 * feels.reduce((a, b) => a + b) / feels.length + 0.4 * low, low, high, rain, sunny: span.filter(x => x.code <= 1 && x.hour > 7 && x.hour < 18).length > span.length / 2 };
+}
+
+function react(kind, items, occasion, date = new Date().toISOString()) {
+  const f = { id: crypto.randomUUID(), kind, date, occasion, items: items.map(i => i.id), traits: traits(items, occasion) };
+  db.feedback.push(f); save(); return f;
+}
+const undo = f => { db.feedback = db.feedback.filter(x => x !== f); save(); render(); };
+
+function outfitCell(o, occasion, label, right) {
+  const order = ['outer', 'layer', 'top', 'full', 'bottom', 'shoes'], core = o.items.filter(i => typeOf(i).slot !== 'accessory').sort((a, b) => order.indexOf(typeOf(a).slot) - order.indexOf(typeOf(b).slot));
+  const extras = o.items.filter(i => typeOf(i).slot === 'accessory'), same = f => f.items.slice().sort().join() === o.items.map(i => i.id).sort().join();
+  const loved = db.feedback.find(f => f.kind === 'love' && same(f)), worn = db.feedback.find(f => f.kind === 'wear' && same(f) && f.date.startsWith(day.date));
+  const pic = (i, cls) => h('button', { className: cls, title: i.name, onclick: () => go(`#/item/${i.id}`) }, photo(i));
+  return h('article', { className: 'cell' },
+    h('div', { className: 'head' }, h('span', {}, label), h('span', {}, o.items.map(i => i.name).join(', ')), h('span', {}, right)),
+    h('div', { className: 'look' }, core.map((i, n) => pic(i, n === core.length - 1 && core.length % 2 ? 'wide' : ''))),
+    extras.length > 0 && h('div', { className: 'extras' }, extras.map(i => pic(i))),
+    o.reasons && h('ul', { className: 'why' }, o.reasons.map(r => h('li', {}, r))),
+    h('div', { className: 'acts' },
+      h('button', { className: worn ? 'on' : '', 'aria-pressed': String(!!worn), onclick: () => { if (worn) return undo(worn); const f = react('wear', o.items, occasion, `${day.date}T${new Date().toTimeString().slice(0, 8)}`); toast(day.date === dayKey() ? 'Logged as worn today' : 'Planned and logged for that day', () => undo(f)); render(); } }, worn ? 'Wearing' : 'Wear'),
+      h('button', { className: loved ? 'on' : '', 'aria-pressed': String(!!loved), onclick: () => { if (loved) return undo(loved); react('love', o.items, occasion); toast('Saved. More like this from now on.'); render(); } }, loved ? '♥ Loved' : 'Love'),
+      h('button', { onclick: () => { if (loved) undo(loved); const f = react('skip', o.items, occasion); shownFor = null; toast("Got it. You won't see that one again.", () => { shownFor = null; undo(f); }); render(); } }, 'Not for me')));
+}
+
+// Reacting to one outfit must not reshuffle the others, so a set stays put until the question changes.
+let shown = null, shownFor = null;
+function todayPage() {
+  if (day.known !== dayKey()) Object.assign(day, { known: dayKey(), date: dayKey(), event: null, occasion: null });
+  refreshWorld();
+  const events = eventsOn(day.date), saved = db.settings.eventOccasions;
+  // Until you choose, dress for the most demanding thing still ahead today.
+  if (!day.occasion) {
+    const ahead = events.filter(e => new Date(e.end) > new Date()).map(e => [e, occasionFor(e, saved)]).filter(([, o]) => o && o !== 'Athletic').sort((a, b) => OCCASIONS[b[1]].target - OCCASIONS[a[1]].target)[0];
+    if (ahead) { day.occasion = ahead[1]; day.event = eventId(ahead[0]); }
+  }
+  const occasion = day.occasion ?? 'Casual', event = events.find(e => eventId(e) === day.event), w = weatherFor(day.date, event), must = byId(day.must);
+  const set = change => { Object.assign(day, change); day.skip = new Set(); render(); };
+  const key = JSON.stringify([day.date, occasion, day.event, day.must, w, [...day.skip], db.items.length, world.at, db.feedback.filter(f => f.kind === 'skip').length]);
+  if (key !== shownFor) { shown = suggest(db.items, db.feedback, { occasion, tempF: w?.tempF, tempLabel: w && temp(w.tempF), rain: w?.rain >= 50, sunny: w?.sunny, mustInclude: must, skip: day.skip, today: dateOf(day.date) }); shownFor = key; }
+  const { outfits, missing } = shown;
+  const names = { top: 'a top', bottom: 'bottoms', shoes: 'shoes' };
+  const line = [
+    w ? `Feels like ${temp(w.low) === temp(w.high) ? '' : `${temp(w.low)} to `}${temp(w.high)}${w.rain >= 50 ? `, ${w.rain}% chance of rain` : ''}. ` : world.weatherError ? `${world.weatherError} ` : !db.settings.city ? [h('button', { className: 'link', onclick: () => go('#/settings') }, 'Set your city'), ' to match the weather. '] : world.loading ? 'Loading the forecast… ' : 'No forecast for this day. ',
+    event ? ['Dressed for ', h('b', {}, event.title), '. '] : null, must ? ['Built around ', h('b', {}, must.name), '. ', h('button', { className: 'link', onclick: () => set({ must: null }) }, 'Use everything')] : null];
+  const dates = Array.from({ length: 7 }, (_, n) => { const d = new Date(); d.setDate(d.getDate() + n); return dayKey(d); });
+  const time = e => e.allDay ? 'All day' : new Date(e.start).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return h('div', { className: 'page' }, intro(dateOf(day.date).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }), line, plural(outfits.length, 'outfit')),
+    h('aside', { className: 'side', 'aria-label': 'Occasion and day' },
+      h('ul', {}, Object.keys(OCCASIONS).map(o => h('li', {}, h('button', { className: o === occasion ? 'on' : '', 'aria-pressed': String(o === occasion), onclick: () => {
+        // Correcting the occasion of a selected event teaches the app about that event.
+        if (event) { saved[event.title.trim().toLowerCase()] = o; save(); toast(`"${event.title}" will count as ${o.toLowerCase()} from now on`); }
+        set({ occasion: o }); } }, o)))),
+      h('ul', {}, events.map(e => h('li', {}, h('button', { className: event === e ? 'on' : '', 'aria-pressed': String(event === e), onclick: () => event === e ? set({ event: null }) : set({ event: eventId(e), occasion: occasionFor(e, saved) ?? 'Casual' }) }, e.title), h('div', { className: 'quiet' }, time(e)))),
+        !db.settings.calendars.length ? h('li', {}, h('button', { className: 'quiet', onclick: () => go('#/settings') }, 'Connect a calendar')) : world.calendarErrors.length ? h('li', { className: 'error' }, world.calendarErrors.join(' ')) : !events.length && !world.loading ? h('li', { className: 'quiet' }, 'No events') : null),
+      h('ul', {}, dates.map((d, n) => h('li', {}, h('button', { className: d === day.date ? 'on' : '', 'aria-pressed': String(d === day.date), onclick: () => set({ date: d, event: null, occasion: null }) }, n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : dateOf(d).toLocaleDateString([], { weekday: 'long' })))))),
+    h('div', { className: 'grid outfits' }, outfits.length ? outfits.map((o, n) => outfitCell(o, occasion, String(n + 1), '')) : h('div', { className: 'empty' },
+      missing.length ? [h('p', {}, `To build ${occasion.toLowerCase()} outfits${w ? ' for this weather' : ''}, your closet still needs ${missing.map(m => names[m]).join(' and ')} marked for ${occasion.toLowerCase()} use.`), h('button', { className: 'btn main', onclick: () => go('#/add') }, 'Add clothes')]
+        : [h('p', {}, must ? `Nothing new works with ${must.name} here.` : "That's every combination that works."), day.skip.size ? h('button', { className: 'btn', onclick: () => set({}) }, 'Start again') : null]),
+      outfits.length > 0 && h('div', { className: 'empty' }, h('p', {}, 'Love, wear or pass on outfits and the picks shift toward your taste.'), h('button', { className: 'btn', onclick: () => { outfits.forEach(o => day.skip.add(outfitKey(o.items))); render(); scrollTo(0, 0); } }, 'Show different outfits'))));
+}
+
+function savedPage() {
+  const list = db.feedback.filter(f => f.kind === 'love').reverse().map(f => ({ f, items: f.items.map(byId).filter(Boolean) })).filter(x => x.items.length === x.f.items.length);
+  return h('div', { className: 'page' }, intro('Saved', 'Outfits you loved.', plural(list.length, 'outfit')), h('aside', { className: 'side' }),
+    h('div', { className: 'grid outfits' }, list.length ? list.map(({ f, items }) => outfitCell({ items }, f.occasion, '♥', f.occasion)) : h('div', { className: 'empty' }, h('p', {}, 'Nothing saved yet. Press Love on an outfit to keep it here.'), h('button', { className: 'btn main', onclick: () => go('#/today') }, 'See outfits'))));
+}
+
+function stylePage() {
+  const { likes, dislikes } = learned(db.feedback, db.items), max = Math.max(...[...likes, ...dislikes].map(r => Math.abs(r.weight)), 0.01);
+  const bars = (rows, cls) => h('div', { className: 'bars' }, rows.flatMap(r => { const i = h('i', { className: cls }); i.style.width = `${Math.max(3, 100 * Math.abs(r.weight) / max)}%`; return [h('span', {}, r.text), i]; }));
+  const forget = h('button', { className: 'link', onclick: () => { const old = db.feedback; db.feedback = old.filter(f => f.kind === 'wear').map(f => ({ ...f, traits: [] })); save(); render(); toast('Style reset. Your wear history is kept.', () => { db.feedback = old; save(); render(); }); } }, 'Start over');
+  return h('div', { className: 'page' }, intro('Your style', 'What your reactions say so far, and the styling rules every outfit starts from.', plural(db.feedback.length, 'reaction')), h('div', { className: 'sections' },
+    h('section', {}, h('h2', {}, 'You go for'), likes.length ? bars(likes, '') : h('p', {}, 'Nothing yet. Every time you love, wear or pass on an outfit, its colors, shapes, pieces and brands count for or against the next ones.')),
+    dislikes.length > 0 && h('section', {}, h('h2', {}, 'You pass on'), h('div', { className: 'stack' }, bars(dislikes, 'no'), h('p', {}, forget))),
+    RULES.map(r => h('section', {}, h('h2', {}, r.title), h('div', { className: 'stack' }, h('p', {}, r.text), h('a', { className: 'quiet', href: r.url, target: '_blank' }, r.source))))));
+}
+
+function settingsPage() {
+  const s = db.settings, note = h('div', { className: 'stack', role: 'status' }), calNote = h('p', { role: 'status' });
+  const city = h('input', { className: 'line', placeholder: s.city?.name ?? 'City', 'aria-label': 'City' });
+  const url = h('input', { className: 'line', placeholder: 'https://calendar.google.com/…/basic.ics', 'aria-label': 'Calendar link' });
+  const changed = () => { save(); world.at = 0; shownFor = null; day.occasion = day.event = null; render(); };
+  const find = async e => {
+    e.preventDefault(); if (!city.value.trim()) return; note.replaceChildren('Looking…');
+    try { const found = await call('findCity', city.value.trim()); note.replaceChildren(...(found.length ? found.map(c => h('button', { className: 'link', onclick: () => { s.city = c; changed(); toast(`Weather set to ${c.name}`); } }, c.name)) : ['No city by that name. Try a nearby larger one.'])); }
+    catch { note.replaceChildren("The city search couldn't be reached. Check your connection."); }
+  };
+  const connect = async e => {
+    e.preventDefault(); const link = url.value.trim(); if (!link) return; calNote.className = 'busy'; calNote.textContent = 'Checking the calendar…';
+    try {
+      const from = new Date(), to = new Date(+from + 7 * 864e5), events = await call('calendar', link, from.toISOString(), to.toISOString());
+      const host = new URL(link.replace(/^webcal:/i, 'https:')).hostname;
+      s.calendars.push({ url: link, name: /google/.test(host) ? 'Google Calendar' : /icloud/.test(host) ? 'iCloud Calendar' : /outlook|office/.test(host) ? 'Outlook' : host }); changed(); toast(`Connected. ${plural(events.length, 'event')} in the next week.`);
+    } catch (err) { calNote.className = 'error'; calNote.textContent = err.message; }
+  };
+  return h('div', { className: 'page' }, intro('Settings', 'Your closet, photos and reactions are stored on this computer only.'), h('div', { className: 'sections' },
+    h('section', {}, h('h2', {}, 'Weather'), h('div', { className: 'stack' }, h('p', {}, s.city ? `Using ${s.city.name}.` : 'Choose your city to match outfits to the temperature.'), h('form', { onsubmit: find }, city, h('div', {}, h('button', { className: 'btn' }, s.city ? 'Change city' : 'Find city'))), note,
+      h('div', { className: 'row' }, 'Temperature in', ['F', 'C'].map(u => h('button', { className: s.units === u ? 'on' : '', 'aria-pressed': String(s.units === u), onclick: () => { s.units = u; shownFor = null; save(); render(); } }, `°${u}`))))),
+    h('section', {}, h('h2', {}, 'Calendar'), h('div', { className: 'stack' }, s.calendars.map(c => h('div', { className: 'row' }, c.name, h('button', { className: 'link', onclick: () => { s.calendars = s.calendars.filter(x => x !== c); changed(); } }, 'Disconnect'))),
+      h('p', {}, 'Paste a private calendar link. The app only reads it, and the link never leaves this computer except to fetch your events.'),
+      h('ol', {}, h('li', {}, h('b', {}, 'Google: '), 'open Calendar settings in a browser, choose your calendar on the left, then copy "Secret address in iCal format".'), h('li', {}, h('b', {}, 'Outlook: '), 'Settings, Shared calendars, Publish a calendar, then copy the ICS link.'), h('li', {}, h('b', {}, 'iCloud: '), 'share the calendar as a Public Calendar and copy its link. Anyone with that link can see it.')),
+      h('form', { onsubmit: connect }, url, h('div', {}, h('button', { className: 'btn' }, 'Connect calendar'))), calNote)),
+    h('section', {}, h('h2', {}, 'Your data'), h('div', { className: 'stack' }, h('p', {}, 'Copy this folder to back up your closet or move it to another computer.'), h('div', {}, h('button', { className: 'btn', onclick: () => call('showData') }, 'Show folder'))))));
+}
+
+// ---------- Shell ----------
+
+const NAV = [['#/closet', 'Closet'], ['#/today', 'Outfits'], ['#/saved', 'Saved'], ['#/style', 'Style']];
+const links = list => list.map(([href, label]) => h('a', { href, className: location.hash === href ? 'on' : '', 'aria-current': location.hash === href ? 'page' : null }, label));
+function render() {
+  const [, page, id] = location.hash.split('/');
+  const focus = document.activeElement?.closest('main') ? [...document.querySelectorAll('main button, main input, main select')].indexOf(document.activeElement) : -1;
+  const side = document.querySelector('.side')?.scrollTop;
+  $('nav').replaceChildren(...links(NAV)); $('side-nav').replaceChildren(...links([['#/add', 'Add'], ['#/settings', 'Settings']]));
+  $('main').replaceChildren({ item: () => itemPage(id), add: addPage, edit: editPage, today: todayPage, saved: savedPage, style: stylePage, settings: settingsPage }[page]?.() ?? closetPage());
+  const next = document.querySelector('.side'); if (next && side) next.scrollTop = side;
+  if (focus >= 0) document.querySelectorAll('main button, main input, main select')[focus]?.focus({ preventScroll: true });
+}
+let last = '';
+addEventListener('hashchange', () => { if (last === '#/edit' && location.hash !== '#/edit') queue = []; last = location.hash; if (document.activeElement !== $('search')) document.activeElement?.blur(); render(); scrollTo(0, 0); });
+$('search').addEventListener('input', () => { if (location.hash !== '#/closet') location.hash = '#/closet'; else render(); });
+addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => e.preventDefault());
+
+try {
+  const saved = await call('load');
+  if (saved) db = { ...db, ...saved, settings: { ...db.settings, ...saved.settings } };
+  if (!location.hash) history.replaceState(null, '', '#/closet');
+  render();
+} catch (e) { $('main').replaceChildren(h('div', { className: 'page' }, intro('Closet', h('span', { className: 'error' }, e.message)))); }

@@ -1,0 +1,29 @@
+name: Build the Mac app
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - run: npm run dist
+      - name: Check the built app
+        env: { LIVE: '1' }
+        run: |
+          codesign --verify --deep --strict --verbose=2 dist/mac-arm64/Closet.app
+          npm i --no-save playwright-core
+          node test/app.mjs dist/mac-arm64/Closet.app/Contents/MacOS/Closet
+      - uses: actions/upload-artifact@v4
+        with: { name: Closet, path: dist/*.dmg }
+      - if: startsWith(github.ref, 'refs/tags/')
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release create "$GITHUB_REF_NAME" dist/*.dmg --title "Closet ${GITHUB_REF_NAME#v}" --notes "Download Closet-arm64.dmg, open it, and drag Closet to Applications. The README covers the first launch."
