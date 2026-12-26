@@ -1,7 +1,7 @@
 import { h, call, toast, onPhone, onChange, newId } from './dom.js';
 import { openPhoto, shrink, cutOut, readColors, forSaving, readTag } from './photo.js';
-import { TYPES, CATEGORIES, COLORS, PATTERNS, FITS, MATERIALS, OCCASIONS, typeOf } from '../lib/taxonomy.js';
-import { guess, parseLabel, parseProduct } from '../lib/read.js';
+import { TYPES, CATEGORIES, COLORS, PATTERNS, FITS, MATERIALS, SCENTS, OCCASIONS, typeOf } from '../lib/taxonomy.js';
+import { guess, parseLabel, parseProduct, parseScent } from '../lib/read.js';
 import { suggest, traits, learned, outfitKey, RULES } from '../lib/outfits.js';
 import { occasionFor } from '../lib/events.js';
 
@@ -19,6 +19,7 @@ const money = n => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 
 // ---------- Closet ----------
 
+const isCologne = i => i.type === 'Cologne';
 const FACETS = {
   Category: i => [CATEGORIES[typeOf(i).slot]], Type: i => [i.type], Color: i => i.colors, Size: i => [i.size], Use: i => i.uses, Brand: i => [i.brand],
   Material: i => i.materials, Pattern: i => [i.pattern], Fit: i => [i.fit], Tag: i => i.tags,
@@ -27,37 +28,44 @@ const SORTS = {
   'Newest': (a, b) => b.added.localeCompare(a.added), 'Most worn': (a, b) => wears(b) - wears(a), 'Least worn': (a, b) => wears(a) - wears(b),
   'Brand': (a, b) => (a.brand ?? '~').localeCompare(b.brand ?? '~'), 'Price (high to low)': (a, b) => (b.price ?? -1) - (a.price ?? -1),
 };
-const view = { sort: 'Newest', filters: {}, open: new Set(['Category']), favorites: false };
-const facet = (name, item) => (FACETS[name](item) ?? []).filter(Boolean);
+const { Size, Use, Brand, Tag } = FACETS;
+const shelf = (hash, title, word, facets, has) => ({ hash, title, word, facets, has, sort: 'Newest', filters: {}, open: new Set([Object.keys(facets)[0]]), favorites: false });
+const clothes = shelf('#/closet', 'Closet', 'piece', FACETS, i => !isCologne(i));
+const colognes = shelf('#/cologne', 'Cologne', 'cologne', { Scent: i => i.scents, Use, Brand, Size, Tag }, isCologne);
+const shelfOf = item => isCologne(item) ? colognes : clothes;
+let view = clothes;
+const facet = (name, item) => (view.facets[name](item) ?? []).filter(Boolean);
 const matches = (item, except) => {
   if (view.favorites && !item.favorite) return false;
   const words = $('search').value.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length) {
-    const text = [item.name, item.notes, ...Object.keys(FACETS).flatMap(f => facet(f, item))].join(' ').toLowerCase();
+    const text = [item.name, item.notes, ...Object.keys(view.facets).flatMap(f => facet(f, item))].join(' ').toLowerCase();
     if (!words.every(w => text.includes(w))) return false;
   }
   return Object.entries(view.filters).every(([name, set]) => name === except || !set.size || facet(name, item).some(v => set.has(v)));
 };
-const only = (name, value) => { view.filters = { [name]: new Set([value]) }; view.open.add(name); view.favorites = false; $('search').value = ''; if (location.hash === '#/closet') render(); else go('#/closet'); };
+const only = (name, value) => { view.filters = { [name]: new Set([value]) }; view.open.add(name); view.favorites = false; $('search').value = ''; if (location.hash === view.hash) render(); else go(view.hash); };
 const SIZES = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', 'XXXL', '3XL'];
 const bySize = (a, b) => (SIZES.indexOf(a) - SIZES.indexOf(b)) || a.localeCompare(b, undefined, { numeric: true });
 
 function intro(title, text, right) { return h('div', { className: 'intro' }, h('h1', {}, title), h('p', {}, text), h('div', {}, right)); }
 
-function closetPage() {
-  const items = db.items.filter(i => matches(i)).sort(SORTS[view.sort]);
+function closetPage(which) {
+  if (view !== which) $('search').value = '';
+  view = which;
+  const all = db.items.filter(view.has), items = all.filter(i => matches(i)).sort(SORTS[view.sort]);
   const picked = Object.entries(view.filters).flatMap(([, s]) => [...s]);
   const top = name => {
-    const n = {}; db.items.forEach(i => facet(name, i).forEach(v => { n[v] = (n[v] ?? 0) + 1; }));
-    return Object.keys(n).sort((a, b) => n[b] - n[a]).slice(0, 3).flatMap((v, i, all) => [i ? (i === all.length - 1 ? ' and ' : ', ') : '', h('button', { className: 'link', onclick: () => only(name, v) }, v)]);
+    const n = {}; all.forEach(i => facet(name, i).forEach(v => { n[v] = (n[v] ?? 0) + 1; }));
+    return Object.keys(n).sort((a, b) => n[b] - n[a]).slice(0, 3).flatMap((v, i, list) => [i ? (i === list.length - 1 ? ' and ' : ', ') : '', h('button', { className: 'link', onclick: () => only(name, v) }, v)]);
   };
   const filtered = picked.length || view.favorites || $('search').value.trim();
   const clear = () => { view.filters = {}; view.favorites = false; $('search').value = ''; render(); };
-  const summary = !db.items.length ? 'Nothing here yet. Add photos of your clothes, their tags, or links to where you bought them.'
-    : filtered ? [plural(items.length, 'piece'), ' of ', String(db.items.length), '. ', h('button', { className: 'link', onclick: clear }, 'Show everything')]
-      : ['Mostly ', top('Type'), ' in ', top('Color'), top('Brand').length ? ['. Brands include ', top('Brand')] : '', '.'];
+  const summary = !all.length ? `Nothing here yet. Add ${view === colognes ? 'photos of your bottles' : 'photos of your clothes, their tags,'} or links to where you bought them.`
+    : filtered ? [plural(items.length, view.word), ' of ', String(all.length), '. ', h('button', { className: 'link', onclick: clear }, 'Show everything')]
+      : [view === clothes ? ['Mostly ', top('Type'), ' in ', top('Color')] : top('Scent').length ? ['Mostly ', top('Scent')] : 'Add scents to sort these and match them to the weather', top('Brand').length ? ['. Brands include ', top('Brand')] : '', '.'];
   const group = name => {
-    const n = new Map(); db.items.filter(i => matches(i, name)).forEach(i => facet(name, i).forEach(v => n.set(v, (n.get(v) ?? 0) + 1)));
+    const n = new Map(); all.filter(i => matches(i, name)).forEach(i => facet(name, i).forEach(v => n.set(v, (n.get(v) ?? 0) + 1)));
     const set = view.filters[name] ??= new Set();
     set.forEach(v => { if (!n.has(v)) n.set(v, 0); });
     if (!n.size) return null;
@@ -69,23 +77,25 @@ function closetPage() {
         name === 'Color' && swatch(v), v, h('span', { className: 'count' }, String(n.get(v))))))));
   };
   return h('div', { className: 'page' },
-    intro(picked.length === 1 ? picked[0] : 'Closet', summary, plural(items.length, 'item')),
+    intro(picked.length === 1 ? picked[0] : view.title, summary, plural(items.length, 'item')),
     h('aside', { className: 'side', 'aria-label': 'Sort and filter' },
       h('ul', {}, Object.keys(SORTS).map(s => h('li', {}, h('button', { className: s === view.sort ? 'on' : '', 'aria-pressed': String(s === view.sort), onclick: () => { view.sort = s; render(); } }, s)))),
-      h('ul', {}, Object.keys(FACETS).map(group), db.items.some(i => i.favorite) && h('li', {}, h('button', { className: view.favorites ? 'on' : '', 'aria-pressed': String(view.favorites), onclick: () => { view.favorites = !view.favorites; render(); } }, 'Favorites')))),
+      h('ul', {}, Object.keys(view.facets).map(group), all.some(i => i.favorite) && h('li', {}, h('button', { className: view.favorites ? 'on' : '', 'aria-pressed': String(view.favorites), onclick: () => { view.favorites = !view.favorites; render(); } }, 'Favorites')))),
     h('div', { className: 'grid' }, items.length ? items.map(i => h('button', { className: 'cell', onclick: () => go(`#/item/${i.id}`) },
       h('span', { className: 'head' }, h('span', {}, i.size || '–'), h('span', {}, [i.brand && !i.name.toLowerCase().includes(i.brand.toLowerCase()) ? i.brand : '', i.name].filter(Boolean).join(' ')), h('span', {}, wears(i) ? `${wears(i)}×` : i.favorite ? '♥' : '')), photo(i, '')))
-      : h('div', { className: 'empty' }, db.items.length ? 'No pieces match.' : [h('p', {}, 'Your closet is empty.'), h('button', { className: 'btn main', onclick: () => go('#/add') }, 'Add clothes')])));
+      : h('div', { className: 'empty' }, all.length ? `No ${view.word}s match.` : [h('p', {}, view === colognes ? 'No cologne yet.' : 'Your closet is empty.'), h('button', { className: 'btn main', onclick: () => go(addLink()) }, view === colognes ? 'Add cologne' : 'Add clothes')])));
 }
+const addLink = () => ['#/cologne', '#/add/cologne'].includes(location.hash) ? '#/add/cologne' : '#/add';
 const swatch = c => { const s = h('span', { className: 'chip' }); s.style.background = COLORS[c]?.hex; return s; };
 
 function itemPage(id) {
   const i = byId(id);
   if (!i) return h('div', { className: 'page' }, intro('Not found', 'This piece is no longer in your closet.'));
+  view = shelfOf(i);
   const tag = (name, values) => values?.filter(Boolean).length ? [h('dt', {}, name), h('dd', {}, values.filter(Boolean).map(v => h('button', { className: 'link', onclick: () => only(name, v) }, v)))] : null;
   const n = wears(i);
   const remove = h('button', { onclick: () => { remove.replaceWith(h('span', { className: 'row' }, 'Delete for good?', h('button', { className: 'link', onclick: async () => {
-    try { await call('removeItem', i.id); } catch (e) { return toast(e.message); } db.items = db.items.filter(x => x.id !== i.id); go('#/closet'); toast(`Deleted ${i.name}`);
+    try { await call('removeItem', i.id); } catch (e) { return toast(e.message); } db.items = db.items.filter(x => x.id !== i.id); go(view.hash); toast(`Deleted ${i.name}`);
   } }, 'Yes, delete'), h('button', { onclick: () => render() }, 'Keep it'))); } }, 'Delete');
   return h('div', { className: 'page' }, h('article', { className: 'item' },
     h('div', { className: 'stage' }, photo(i)),
@@ -93,7 +103,7 @@ function itemPage(id) {
       i.brand && h('button', { onclick: () => only('Brand', i.brand) }, i.brand), h('h1', {}, i.name),
       h('div', { className: 'row' }, h('button', { className: 'btn main', onclick: () => { day.must = i.id; const uses = i.uses?.length ? i.uses : typeOf(i).uses; if (uses.length && !uses.includes(day.occasion)) { day.occasion = uses[0]; day.event = null; } go('#/today'); } }, 'Build an outfit around this'),
         h('button', { className: 'btn', 'aria-pressed': String(!!i.favorite), onclick: () => { i.favorite = !i.favorite; save('putItem', i); render(); } }, i.favorite ? '♥ Favorite' : 'Favorite')),
-      h('dl', {}, tag('Type', [i.type]), tag('Color', i.colors), tag('Size', [i.size]), tag('Use', i.uses), tag('Material', i.materials), tag('Pattern', [i.pattern]), tag('Fit', [i.fit]), tag('Tag', i.tags),
+      h('dl', {}, tag(...(isCologne(i) ? ['Scent', i.scents] : ['Type', [i.type]])), tag('Color', i.colors), tag('Size', [i.size]), tag('Use', i.uses), tag('Material', i.materials), tag('Pattern', [i.pattern]), tag('Fit', [i.fit]), tag('Tag', i.tags),
         i.care && [h('dt', {}, 'Care'), h('dd', {}, i.care)], i.notes && [h('dt', {}, 'Notes'), h('dd', {}, i.notes)],
         i.price && [h('dt', {}, 'Price'), h('dd', {}, n ? `${money(i.price)}, or ${money(+(i.price / n).toFixed(2))} per wear` : money(i.price))],
         h('dt', {}, 'Worn'), h('dd', {}, n ? plural(n, 'time') : 'Not yet'), i.link && [h('dt', {}, 'Link'), h('dd', {}, h('a', { href: i.link, target: '_blank' }, new URL(i.link).hostname.replace('www.', '')))]),
@@ -104,7 +114,7 @@ function itemPage(id) {
 // ---------- Adding and editing ----------
 
 let queue = [], total = 0;
-const blank = () => ({ name: '', brand: '', type: '', colors: [], size: '', uses: [], materials: [], pattern: 'Solid', fit: 'Regular', tags: [], notes: '' });
+const blank = type => ({ name: '', brand: '', type: type ?? '', colors: [], size: '', uses: [], materials: [], scents: [], pattern: 'Solid', fit: 'Regular', tags: [], notes: '' });
 const merge = (fields, found) => {
   for (const [k, v] of Object.entries(found)) if (!fields[k]?.length || (k === 'pattern' && fields[k] === 'Solid') || (k === 'fit' && fields[k] === 'Regular')) fields[k] = v;
   if (fields.type && !fields.uses.length) fields.uses = [...(TYPES[fields.type]?.uses ?? [])];
@@ -123,11 +133,11 @@ async function setTag(draft, bytes) {
   merge(draft.fields, found);
   return Object.keys(found);
 }
-async function fromPhotos(files, asTag) {
+async function fromPhotos(files, asTag, type) {
   const failed = [];
   for (const [n, f] of files.entries()) {
     status(files.length > 1 ? `Reading photo ${n + 1} of ${files.length}…` : 'Reading the photo…');
-    const draft = { fields: blank() };
+    const draft = { fields: blank(type) };
     try {
       const bytes = new Uint8Array(await f.arrayBuffer());
       if (asTag) { if (!(await setTag(draft, bytes)).length) draft.note = "No details could be read from that tag. A closer, sharper photo helps, or fill them in here."; }
@@ -142,12 +152,13 @@ async function fromPhotos(files, asTag) {
   if (failed.length) toast(`Couldn't open ${failed.join(', ')}`);
   if (queue.length) { total = queue.length; go('#/edit'); }
 }
-async function fromLink(link) {
+async function fromLink(link, type) {
   status('Opening the page…');
   try {
     const page = await call('readPage', link.trim()), product = parseProduct(page, ownBrands());
-    const draft = { fields: blank() };
+    const draft = { fields: blank(type) };
     merge(draft.fields, product.item);
+    if (isCologne(draft.fields)) merge(draft.fields, parseScent(product.about));
     status('Getting the photo…');
     try { await setPhoto(draft, await call('fetchPhoto', product.photo, page.url), !draft.fields.colors.length); } catch (e) { draft.note = e.message; }
     queue = [draft]; total = 1; go('#/edit');
@@ -156,28 +167,32 @@ async function fromLink(link) {
 const status = (text, bad) => { const el = $('status'); if (el) { el.textContent = text; el.className = bad ? 'error' : 'busy'; } document.querySelectorAll('.ways .btn').forEach(b => { b.disabled = !!text && !bad; }); };
 const filePick = (label, multiple, use) => { const input = h('input', { type: 'file', accept: onPhone ? 'image/*' : 'image/*,.heic,.heif', multiple, onchange: () => { const files = [...input.files]; input.value = ''; if (files.length) use(files); } }); return h('label', { className: 'btn' }, label, input); };
 
-function addPage() {
+function addPage(kind) {
+  const type = kind === 'cologne' ? 'Cologne' : undefined;
   const link = h('input', { className: 'line', type: 'url', placeholder: 'https://', 'aria-label': 'Product link', required: true });
   const ways = h('div', { className: 'ways' },
-    h('section', {}, h('h2', {}, 'Photos of clothes'), h('p', {}, onPhone ? 'Take one now or choose a batch from your library. Lay each piece flat or hang it against a plain wall so the background can be removed.' : 'Choose one or a whole batch, or drag them here. Lay each piece flat or hang it against a plain wall so the background can be removed.'), filePick(onPhone ? 'Take or choose photos' : 'Choose photos', true, f => fromPhotos(f))),
-    h('section', {}, h('h2', {}, 'Photo of a tag'), h('p', {}, 'Size, fabric, brand and care are read from the label. You can add a photo of the piece on the next screen.'), filePick(onPhone ? 'Take a photo of the tag' : 'Choose a tag photo', false, f => fromPhotos(f, true))),
-    h('section', {}, h('h2', {}, 'Link'), h('p', {}, 'Paste the product page from the shop. The photo, name, brand and color come with it.'),
-      h('form', { onsubmit: e => { e.preventDefault(); fromLink(link.value); }, noValidate: true }, link, h('button', { className: 'btn' }, 'Get details'))));
+    type ? h('section', {}, h('h2', {}, 'Photos of bottles'), h('p', {}, 'Stand each bottle against a plain wall so the background can be removed.'), filePick(onPhone ? 'Take or choose photos' : 'Choose photos', true, f => fromPhotos(f, false, type)))
+    : [h('section', {}, h('h2', {}, 'Photos of clothes'), h('p', {}, onPhone ? 'Take one now or choose a batch from your library. Lay each piece flat or hang it against a plain wall so the background can be removed.' : 'Choose one or a whole batch, or drag them here. Lay each piece flat or hang it against a plain wall so the background can be removed.'), filePick(onPhone ? 'Take or choose photos' : 'Choose photos', true, f => fromPhotos(f))),
+    h('section', {}, h('h2', {}, 'Photo of a tag'), h('p', {}, 'Size, fabric, brand and care are read from the label. You can add a photo of the piece on the next screen.'), filePick(onPhone ? 'Take a photo of the tag' : 'Choose a tag photo', false, f => fromPhotos(f, true)))],
+    h('section', {}, h('h2', {}, 'Link'), h('p', {}, `Paste the product page from the shop. The photo, name, brand and ${type ? 'scent' : 'color'} come with it.`),
+      h('form', { onsubmit: e => { e.preventDefault(); fromLink(link.value, type); }, noValidate: true }, link, h('button', { className: 'btn' }, 'Get details'))));
   ways.addEventListener('dragover', e => { e.preventDefault(); ways.classList.add('over'); });
   ways.addEventListener('dragleave', () => ways.classList.remove('over'));
-  ways.addEventListener('drop', e => { e.preventDefault(); ways.classList.remove('over'); const files = [...e.dataTransfer.files]; if (files.length) fromPhotos(files); });
-  return h('div', { className: 'page' }, intro('Add clothes', onPhone ? 'Photos go straight to your Mac over Wi-Fi.' : 'Everything stays on this computer.', h('span', { id: 'status', className: 'busy', role: 'status' })), ways);
+  ways.addEventListener('drop', e => { e.preventDefault(); ways.classList.remove('over'); const files = [...e.dataTransfer.files]; if (files.length) fromPhotos(files, false, type); });
+  return h('div', { className: 'page' }, intro(type ? 'Add cologne' : 'Add clothes', [onPhone ? 'Photos go straight to your Mac over Wi-Fi. ' : 'Everything stays on this computer. ', h('button', { className: 'link', onclick: () => go(type ? '#/add' : '#/add/cologne') }, type ? 'Add clothes instead' : 'Add cologne instead')], h('span', { id: 'status', className: 'busy', role: 'status' })), ways);
 }
 
 function editPage() {
   const draft = queue[0];
   if (!draft) { go('#/add'); return h('div'); }
-  const f = draft.fields, again = () => { const y = scrollY; render(); scrollTo(0, y); };
+  const f = draft.fields, scented = isCologne(f), named = () => (scented ? [f.brand, f.type] : [f.colors[0], f.type]).filter(Boolean).join(' ');
+  view = shelfOf(f);
+  const again = () => { const y = scrollY; render(); scrollTo(0, y); };
   const text = (key, label, extra = {}) => h('label', { className: 'field' }, h('span', {}, label), h('input', { value: f[key] ?? '', oninput: e => { f[key] = e.target.value; }, ...extra }));
   const select = (key, label, options, change) => h('label', { className: 'field' }, h('span', {}, label), h('select', { onchange: e => { f[key] = e.target.value; change?.(); } }, options));
   const picks = (key, label, options, mark) => h('fieldset', { className: 'field' }, h('legend', {}, label), h('div', { className: 'picks' }, options.map(o => h('button', { type: 'button', 'aria-pressed': String((f[key] ?? []).includes(o)), onclick: e => {
     const set = new Set(f[key] ?? []); set.has(o) ? set.delete(o) : set.add(o); f[key] = [...set]; e.currentTarget.setAttribute('aria-pressed', String(set.has(o))); } }, mark?.(o), o))));
-  const next = () => { queue.shift(); if (queue.length) { again(); scrollTo(0, 0); } else { go('#/closet'); } };
+  const next = () => { queue.shift(); if (queue.length) { again(); scrollTo(0, 0); } else { go(shelfOf(f).hash); } };
   const submit = async e => {
     e.preventDefault();
     if (!f.type) { toast('Choose a type so outfits can use this piece'); e.target.querySelector('select').focus(); return; }
@@ -185,35 +200,36 @@ function editPage() {
     try {
       const old = draft.id && byId(draft.id), item = { ...f, id: draft.id ?? newId(), added: old?.added ?? new Date().toISOString() };
       for (const [key, pic] of [['photo', draft.photo], ['tagPhoto', draft.tag]]) if (pic?.use) item[key] = await call('savePhoto', await forSaving(pic.use, pic.use === pic.cut));
-      item.name = (f.name || [f.colors[0], f.type].filter(Boolean).join(' ')).trim();
+      if (scented) Object.assign(item, { colors: [], materials: [], pattern: undefined, fit: undefined }); else item.scents = [];
+      item.name = (f.name || named()).trim();
       item.brand = f.brand?.trim(); item.size = f.size?.trim();
       item.price = parseFloat(f.price) > 0 ? parseFloat(f.price) : undefined;
       item.tags = [...new Set((typeof f.tags === 'string' ? f.tags.split(',') : f.tags ?? []).map(t => t.trim()).filter(Boolean))];
       await call('putItem', item);
-      db = await call('load');
+      db = await call('load'); shownFor = null;
       toast(old ? 'Saved' : `Added ${item.name}`);
       next();
     } catch (err) { toast(`Not saved. ${err.message}`); button.disabled = false; }
   };
   const work = async (el, label, job) => { el.firstChild.textContent = label; try { await job(); } catch (e) { toast(e.message); } again(); };
   const tagBtn = filePick(draft.tag ? 'Read another tag' : 'Read a tag photo', false, ([file]) => work(tagBtn, 'Reading…', async () => { const found = await setTag(draft, new Uint8Array(await file.arrayBuffer())); toast(found.length ? `Read from the tag: ${found.map(k => k === 'materials' ? 'material' : k).join(', ')}` : 'No details could be read. Try a closer, sharper photo.'); }));
-  const picBtn = filePick(draft.photo ? 'Replace photo' : 'Add a photo of the piece', false, ([file]) => work(picBtn, 'Reading…', async () => setPhoto(draft, new Uint8Array(await file.arrayBuffer()), !f.colors.length)));
+  const picBtn = filePick(draft.photo ? 'Replace photo' : scented ? 'Add a photo' : 'Add a photo of the piece', false, ([file]) => work(picBtn, 'Reading…', async () => setPhoto(draft, new Uint8Array(await file.arrayBuffer()), !f.colors.length)));
   const p = draft.photo;
   const slots = Object.entries(CATEGORIES).map(([slot, label]) => h('optgroup', { label }, Object.keys(TYPES).filter(t => TYPES[t].slot === slot).map(t => h('option', { value: t, selected: t === f.type }, t))));
   const plain = (options, key) => options.map(o => h('option', { value: o, selected: o === f[key] }, o));
   const n = total - queue.length + 1;
   return h('div', { className: 'page' }, h('article', { className: 'item' },
     h('div', { className: 'stage' }, p ? h('img', { src: p.src, alt: 'Photo of the piece' }) : draft.tag ? h('img', { src: draft.tag.src, alt: 'Photo of the tag' }) : h('span', { className: 'quiet' }, 'No photo yet'),
-      h('div', { className: 'row tools' }, p?.cut && h('button', { type: 'button', onclick: async () => { p.use = p.use === p.cut ? p.full : p.cut; p.src = await show(p.use); again(); } }, p.use === p.cut ? 'Keep background' : 'Remove background'), picBtn, tagBtn)),
+      h('div', { className: 'row tools' }, p?.cut && h('button', { type: 'button', onclick: async () => { p.use = p.use === p.cut ? p.full : p.cut; p.src = await show(p.use); again(); } }, p.use === p.cut ? 'Keep background' : 'Remove background'), picBtn, !scented && tagBtn)),
     h('div', { className: 'facts' }, h('form', { onsubmit: submit },
-      h('div', { className: 'row' }, h('h2', {}, draft.id ? 'Edit' : total > 1 ? `New piece, ${n} of ${total}` : 'New piece')), draft.note && h('p', { className: 'error' }, draft.note),
+      h('div', { className: 'row' }, h('h2', {}, draft.id ? 'Edit' : `New ${view.word}${total > 1 ? `, ${n} of ${total}` : ''}`)), draft.note && h('p', { className: 'error' }, draft.note),
       select('type', 'Type', [h('option', { value: '', selected: !f.type }, 'Choose…'), slots], () => { f.uses = [...TYPES[f.type]?.uses ?? []]; again(); }),
-      picks('colors', 'Color', Object.keys(COLORS), swatch),
-      h('div', { className: 'two' }, text('name', 'Name', { placeholder: [f.colors[0], f.type].filter(Boolean).join(' ') }), text('brand', 'Brand', { list: 'brands' })), h('datalist', { id: 'brands' }, ownBrands().map(b => h('option', { value: b }))),
-      h('div', { className: 'two' }, text('size', 'Size'), text('price', 'Price', { inputmode: 'decimal' })),
+      scented ? picks('scents', 'Scent', Object.keys(SCENTS)) : picks('colors', 'Color', Object.keys(COLORS), swatch),
+      h('div', { className: 'two' }, text('name', 'Name', { placeholder: named() }), text('brand', 'Brand', { list: 'brands' })), h('datalist', { id: 'brands' }, ownBrands().map(b => h('option', { value: b }))),
+      h('div', { className: 'two' }, text('size', 'Size', scented ? { placeholder: '100 ml' } : {}), text('price', 'Price', { inputmode: 'decimal' })),
       picks('uses', 'Use', Object.keys(OCCASIONS)),
-      h('div', { className: 'two' }, select('fit', 'Fit', plain(FITS, 'fit')), select('pattern', 'Pattern', plain(PATTERNS, 'pattern'))),
-      picks('materials', 'Material', MATERIALS),
+      !scented && h('div', { className: 'two' }, select('fit', 'Fit', plain(FITS, 'fit')), select('pattern', 'Pattern', plain(PATTERNS, 'pattern'))),
+      !scented && picks('materials', 'Material', MATERIALS),
       h('label', { className: 'field' }, h('span', {}, 'Your own tags, separated by commas'), h('input', { value: Array.isArray(f.tags) ? f.tags.join(', ') : f.tags, placeholder: 'vintage, gift, summer', oninput: e => { f.tags = e.target.value; } })),
       text('notes', 'Notes'),
       h('div', { className: 'row' }, h('button', { className: 'btn main' }, draft.id ? 'Save changes' : 'Add to closet'), h('button', { type: 'button', onclick: next }, draft.id ? 'Cancel' : total > 1 ? 'Skip this one' : 'Discard'))))));
@@ -373,20 +389,20 @@ function settingsPage() {
 
 // ---------- Shell ----------
 
-const NAV = [['#/closet', 'Closet'], ['#/today', 'Outfits'], ['#/saved', 'Saved'], ['#/style', 'Style']];
+const NAV = [['#/closet', 'Closet'], ['#/cologne', 'Cologne'], ['#/today', 'Outfits'], ['#/saved', 'Saved'], ['#/style', 'Style']];
 const links = list => list.map(([href, label]) => h('a', { href, className: location.hash === href ? 'on' : '', 'aria-current': location.hash === href ? 'page' : null }, label));
 function render() {
   const [, page, id] = location.hash.split('/');
   const focus = document.activeElement?.closest('main') ? [...document.querySelectorAll('main button, main input, main select')].indexOf(document.activeElement) : -1;
   const side = document.querySelector('.side')?.scrollTop;
-  $('nav').replaceChildren(...links(NAV)); $('side-nav').replaceChildren(...links([['#/add', 'Add'], ['#/settings', 'Settings']]));
-  $('main').replaceChildren({ item: () => itemPage(id), add: addPage, edit: editPage, today: todayPage, saved: savedPage, style: stylePage, settings: settingsPage }[page]?.() ?? closetPage());
+  $('nav').replaceChildren(...links(NAV)); $('side-nav').replaceChildren(...links([[addLink(), 'Add'], ['#/settings', 'Settings']]));
+  $('main').replaceChildren({ item: () => itemPage(id), cologne: () => closetPage(colognes), add: () => addPage(id), edit: editPage, today: todayPage, saved: savedPage, style: stylePage, settings: settingsPage }[page]?.() ?? closetPage(clothes));
   const next = document.querySelector('.side'); if (next && side) next.scrollTop = side;
   if (focus >= 0) document.querySelectorAll('main button, main input, main select')[focus]?.focus({ preventScroll: true });
 }
 let last = '';
 addEventListener('hashchange', () => { if (last === '#/edit' && location.hash !== '#/edit') queue = []; last = location.hash; if (document.activeElement !== $('search')) document.activeElement?.blur(); render(); scrollTo(0, 0); });
-$('search').addEventListener('input', () => { if (location.hash !== '#/closet') location.hash = '#/closet'; else render(); });
+$('search').addEventListener('input', () => { if (location.hash === view.hash) return render(); view = clothes; location.hash = '#/closet'; });
 addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => e.preventDefault());
 
 try {

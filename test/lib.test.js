@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { guess, parseLabel, parseProduct } from '../lib/read.js';
+import { guess, parseLabel, parseProduct, parseScent } from '../lib/read.js';
 import { suggest, learn, learned, traits, outfitKey, warmthNeeded } from '../lib/outfits.js';
 import { parseCalendar, parseForecast } from '../lib/day.js';
 import { occasionFor } from '../lib/events.js';
@@ -46,6 +46,15 @@ test('reads shop pages, broken ones included', () => {
   assert.equal(parseProduct({ url: 'https://x.test/a%zz', title: 'Red Beanie - X', meta: { 'og:image': 'b.png' } }).item.type, 'Beanie');
 });
 
+test('reads colognes', () => {
+  assert.deepEqual(guess('Dior Sauvage Eau de Toilette 100ml'), { type: 'Cologne', brand: 'Dior', size: '100 ml' });
+  assert.deepEqual(guess('Tom Ford Oud Wood EDP 3.4 fl oz'), { type: 'Cologne', brand: 'Tom Ford', scents: ['Woody'], size: '3.4 oz' });
+  assert.deepEqual(parseScent('Opens with bergamot and lemon over orange blossom and cedar').scents, ['Citrus', 'Floral', 'Woody']);
+  assert.equal(guess('Leather jacket').type, 'Leather jacket');
+  const { item, about } = parseProduct({ url: 'https://x.test/p', title: 'Terre', jsonld: [JSON.stringify({ '@type': 'Product', name: 'Terre Eau de Parfum', description: 'Vetiver and pepper, 50 ml' })] });
+  assert.equal(item.type, 'Cologne'); assert.deepEqual(parseScent(about), { scents: ['Woody', 'Spicy'], size: '50 ml' });
+});
+
 let n = 0;
 const make = (type, color, more = {}) => { assert.ok(TYPES[type], type); assert.ok(COLORS[color], color); return { id: `${type}-${color}-${n++}`, name: `${color} ${type}`, type, colors: [color], fit: 'Regular', pattern: 'Solid', ...more }; };
 const closet = [
@@ -73,6 +82,20 @@ test('dresses for the weather', () => {
   for (const o of suggest(closet, [], { occasion: 'Casual', tempF: 88 }).outfits.slice(0, 4)) assert.ok(!types(o).some(t => ['outer', 'layer'].includes(TYPES[t].slot)), types(o).join());
   assert.ok(types(suggest(closet, [], { occasion: 'Casual', tempF: 52, rain: true }).outfits[0]).some(t => TYPES[t].wet));
   assert.ok(warmthNeeded(20) > warmthNeeded(60));
+});
+
+test('picks a cologne for the weather and occasion', () => {
+  const bottle = (id, scents, uses = ['Casual', 'Work', 'Night out']) => ({ id, name: id, type: 'Cologne', scents, uses });
+  const all = [...closet, bottle('light', ['Citrus', 'Aquatic']), bottle('rich', ['Spicy', 'Sweet']), bottle('black tie', ['Leather'], ['Formal'])];
+  const scent = (ctx, fb = []) => { const [o] = suggest(all, fb, ctx).outfits, found = o.items.filter(i => i.type === 'Cologne'); assert.ok(found.length < 2); return found[0]?.id; };
+  assert.equal(scent({ occasion: 'Casual', tempF: 85 }), 'light'); assert.equal(scent({ occasion: 'Casual', tempF: 30 }), 'rich');
+  assert.equal(scent({ occasion: 'Night out' }), 'rich'); assert.equal(scent({ occasion: 'Work' }), 'light');
+  assert.equal(scent({ occasion: 'Formal', tempF: 85 }), 'black tie'); assert.equal(scent({ occasion: 'Athletic', tempF: 60 }), undefined);
+  assert.equal(scent({ occasion: 'Casual', tempF: 85, mustInclude: all.at(-2) }), 'rich');
+  assert.ok(suggest(all, [], { occasion: 'Casual', tempF: 85 }).outfits[0].reasons.includes('Citrus scent for warm weather'));
+  // The clothes themselves must not change because a cologne was added.
+  const looks = list => suggest(list, [], { occasion: 'Casual', tempF: 60 }).outfits.map(o => outfitKey(o.items));
+  assert.deepEqual(looks(all), looks(closet));
 });
 
 test('every outfit is complete, unique and honors the chosen piece', () => {

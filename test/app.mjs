@@ -51,6 +51,13 @@ await step('phone', async () => {
   await page.click('text=Settings'); await page.click('text=Turn off'); await page.waitForSelector('text=Connect a phone');
   await assert.rejects(fetch(`${base}/ui/index.html`));
 });
+await step('cologne', async () => {
+  await page.click('nav >> text=Cologne'); await page.click('text=Add cologne'); await page.setInputFiles('.ways section:nth-child(1) input', fixture('navy-blazer.jpg')); await page.waitForSelector('form .main');
+  assert.equal(await page.inputValue('form select >> nth=0'), 'Cologne'); assert.equal(await page.$('legend:has-text("Color")'), null);
+  await page.fill('form .two input >> nth=0', 'Test scent'); await page.click('.picks >> text=Citrus'); await page.click('form .main');
+  await page.waitForSelector('.cell >> text=Test scent'); assert.ok(await page.$('.side >> text=Citrus'));
+  await page.click('nav >> text=Closet'); await page.waitForSelector('text=Renamed on the phone'); assert.equal(await page.$('.cell >> text=Test scent'), null);
+});
 if (process.env.LIVE) {
   await step('live weather', async () => {
     await page.click('text=Settings'); await page.fill('[aria-label=City]', 'Chicago'); await page.click('text=Find city'); await page.click('button:has-text("Chicago, Illinois")');
@@ -65,5 +72,5 @@ if (process.env.LIVE) {
     await page.waitForSelector('form .main, #status.error'); console.log('  ', await page.$('form .main') ? [await field(0), await field(1), !!await page.$('.stage img')] : await page.textContent('#status'));
   });
 }
-assert.equal(JSON.parse(readFileSync(path.join(data, 'closet/closet.json'))).items.length, 1);
+assert.equal(JSON.parse(readFileSync(path.join(data, 'closet/closet.json'))).items.length, 2);
 await app.close();

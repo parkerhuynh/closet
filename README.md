@@ -15,6 +15,7 @@ Browse your own clothes like a store, and get outfits for the weather and what's
 
 - **Add** clothes from photos (one or a batch, iPhone photos included), a photo of a tag, or a link to the product page. Check the details, then save. The app can't tell a shirt from a sweater in a photo, so pick the type yourself unless the file name, tag or link says it.
 - **Closet** filters by category, type, color, size, use, brand, material, pattern, fit and your own tags.
+- **Cologne** is a shelf of its own, filtered by scent, use, brand and size. Outfits include one that suits the occasion and the weather.
 - **Outfits** suggests looks for an occasion, a calendar event or a day this week. Set your city and paste a private calendar link in **Settings**.
 - **Love**, **Wear** and **Not for me** teach it your taste. **Style** shows what it has picked up and the styling rules it starts from, with sources.
 

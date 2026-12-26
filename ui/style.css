@@ -119,8 +119,8 @@ form { display: grid; gap: 18px; }
   input, select { font-size: 16px; } /* anything smaller makes iPhones zoom in */
   header { grid-template-columns: 1fr auto; gap: 16px; height: calc(50px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top); }
   #side-nav a { padding: 12px 0; }
-  header nav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 5; justify-content: space-around; background: #fff; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
-  header nav a { padding: 18px 12px; }
+  header nav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 5; gap: 0; background: #fff; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+  header nav a { flex: auto; padding: 18px 4px; text-align: center; }
   .page { display: block; padding: 0 0 40px; }
   .intro { grid-template-columns: 1fr auto; row-gap: 8px; padding: 24px var(--pad); }
   .intro p { grid-column: 1 / -1; grid-row: 2; }
