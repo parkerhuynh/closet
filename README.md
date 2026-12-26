@@ -7,7 +7,7 @@ Browse your own clothes like a store, and get outfits for the weather and what's
 
 ## Install
 
-1. Download `Closet-arm64.dmg` from the [latest release](../../releases/latest), open it, and drag **Closet** to Applications. It needs a Mac with Apple silicon.
+1. Open the newest green run on the [builds page](../../actions/workflows/release.yml?query=is%3Asuccess), and download **Closet** under Artifacts. Unzip it, open `Closet-arm64.dmg`, and drag **Closet** to Applications. It needs a Mac with Apple silicon.
 2. Open Closet. macOS will say it can't verify the app, because it isn't signed with a paid Apple developer account. Click **Done**.
 3. Go to **System Settings > Privacy & Security**, scroll down, and click **Open Anyway** next to Closet. You only do this once.
 
@@ -43,4 +43,4 @@ npm test         # rules, tag reading, calendar
 npm run dist     # build the .dmg (on a Mac)
 ```
 
-Pushing a tag like `v1.0.1` builds, tests and publishes a new download.
+To make a new download, press **Run workflow** on the builds page. Builds are kept for 90 days. For a permanent one, publish a release on GitHub with a tag like `v1.0.0`, and the tested `.dmg` is attached to it.
