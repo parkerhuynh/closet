@@ -34,6 +34,18 @@ await step('details from a photo', async () => {
     await add(1, fixture(file));
     assert.deepEqual([await page.inputValue('form select >> nth=0'), await page.inputValue('form select >> nth=2')], [type, pattern], file);
     assert.ok(await page.$(`.picks button[aria-pressed=true]:has-text("${use}")`)); assert.ok(await page.$('text=Filled in from the photo'));
+    if (file === 'photo-1.jpg') {
+      // White shoes on red cloth: the cloth goes, the shoes stay.
+      const [clear, red] = await page.$eval('.stage img', async img => {
+        await img.decode();
+        const c = Object.assign(document.createElement('canvas'), { width: img.naturalWidth, height: img.naturalHeight }), x = c.getContext('2d');
+        x.drawImage(img, 0, 0);
+        const d = x.getImageData(0, 0, c.width, c.height).data; let clear = 0, red = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i + 3] < 10) clear++; else if (d[i] > d[i + 1] * 1.8) red++;
+        return [clear, red].map(n => n / (d.length / 4));
+      });
+      assert.ok(clear > 0.2 && clear < 0.6 && red < 0.03, `clear ${clear}, red ${red}`);
+    }
     await page.click('text=Discard');
   }
 });

@@ -1,4 +1,4 @@
-// Everything done to a photo happens here, on this computer: resize, lift off a plain background, read the colors.
+// Everything done to a photo happens here, on this computer: resize, lift it off its background, read the colors.
 import { COLORS } from '../lib/taxonomy.js';
 import { call } from './dom.js';
 
@@ -19,62 +19,67 @@ export function shrink(img, max = MAX) {
   return draw(img, Math.round(img.width * k), Math.round(img.height * k));
 }
 
+const rgb = c => new Uint8Array(c.getContext('2d').getImageData(0, 0, c.width, c.height).data.filter((_, i) => i % 4 < 3));
+
 /** Guesses the type and pattern of what a photo shows. The model wants a small square, so the rest is filled with white. */
 export async function lookAt(source) {
   const side = 224, k = side / Math.max(source.width, source.height), w = source.width * k, h = source.height * k;
   const c = Object.assign(document.createElement('canvas'), { width: side, height: side }), ctx = c.getContext('2d', { willReadFrequently: true });
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, side, side); ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(source, (side - w) / 2, (side - h) / 2, w, h);
-  return call('recognize', new Uint8Array(ctx.getImageData(0, 0, side, side).data.filter((_, i) => i % 4 < 3)));
+  return call('recognize', rgb(c));
 }
 
-/** Clears a plain backdrop by flooding in from the edges. Returns null when the backdrop isn't plain enough. */
-export function cutOut(source) {
+/** Lifts the thing in a photo off its backdrop. Returns null when nothing stands out. */
+export async function cutOut(source) {
   const { width: w, height: h } = source, c = draw(source, w, h), ctx = c.getContext('2d'), img = ctx.getImageData(0, 0, w, h), d = img.data;
-  const edge = [];
-  for (let x = 0; x < w; x += 2) edge.push(x, (h - 1) * w + x);
-  for (let y = 0; y < h; y += 2) edge.push(y * w, y * w + w - 1);
-  const clear = edge.filter(p => d[p * 4 + 3] < 10).length;
-  if (clear > edge.length * 0.6) return trim(c, d, w, h);
-  const mid = k => { const v = edge.map(p => d[p * 4 + k]).sort((a, b) => a - b); return v[v.length >> 1]; };
-  const bg = [mid(0), mid(1), mid(2)];
-  const far = p => Math.hypot(d[p * 4] - bg[0], d[p * 4 + 1] - bg[1], d[p * 4 + 2] - bg[2]);
-  if (edge.filter(p => far(p) < 40).length < edge.length * 0.75) return null;
-  // A backdrop pixel is close to the backdrop color, or a soft shadow that changes gradually from its neighbor.
-  const gone = new Uint8Array(w * h), stack = edge.filter(p => far(p) < 40);
-  stack.forEach(p => { gone[p] = 1; });
-  let removed = stack.length;
-  const small = [];
-  while (stack.length) {
-    const p = stack.pop(), x = p % w;
-    for (const q of [x ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
-      if (q < 0 || q >= w * h || gone[q]) continue;
-      const step = Math.abs(d[q * 4] - d[p * 4]) + Math.abs(d[q * 4 + 1] - d[p * 4 + 1]) + Math.abs(d[q * 4 + 2] - d[p * 4 + 2]);
-      const dist = far(q);
-      // A shadow is the backdrop with less light: every channel drops by about the same share.
-      const k = [0, 1, 2].map(c => d[q * 4 + c] / Math.max(bg[c], 1)), shade = Math.min(...k) > 0.62 && Math.max(...k) <= 1.02 && Math.max(...k) - Math.min(...k) < 0.05;
-      if (dist < 20 || (dist < 55 && step < 9) || (shade && step < 24)) { gone[q] = 1; removed++; stack.push(q); }
-    }
-  }
-  // Backdrop showing through a loop, like the inside of a belt, isn't reached from the edges.
-  for (let start = 0; start < w * h; start += 7) {
-    if (gone[start] || far(start) >= 12) continue;
-    const patch = [start]; gone[start] = 2;
-    for (let n = 0; n < patch.length; n++) {
-      const p = patch[n], x = p % w;
-      for (const q of [x ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) if (q >= 0 && q < w * h && !gone[q] && far(q) < 12) { gone[q] = 2; patch.push(q); }
-    }
-    if (patch.length < w * h * 0.015) small.push(patch); else removed += patch.length;
-  }
-  small.forEach(patch => patch.forEach(p => { gone[p] = 0; }));
-  if (removed < w * h * 0.05 || removed > w * h * 0.96) return null;
-  for (let p = 0; p < w * h; p++) {
-    if (gone[p]) { d[p * 4 + 3] = 0; continue; }
-    const near = [p - 1, p + 1, p - w, p + w].filter(q => gone[q]).length;
-    if (near) d[p * 4 + 3] = near > 2 ? 0 : 150;
-  }
+  let clear = 0;
+  for (let p = 0; p < w * h; p++) if (d[p * 4 + 3] < 10) clear++;
+  if (clear > w * h * 0.05) return trim(c, d, w, h);
+  const side = 1024, found = await call('findCutOut', rgb(draw(source, side, side)));
+  const small = new ImageData(side, side);
+  for (let p = 0; p < side * side; p++) { small.data[p * 4] = found[p]; small.data[p * 4 + 3] = 255; }
+  const m = Object.assign(document.createElement('canvas'), { width: side, height: side });
+  m.getContext('2d').putImageData(small, 0, 0);
+  const mask = draw(m, w, h).getContext('2d').getImageData(0, 0, w, h).data;
+  let kept = 0;
+  // The model is unsure along edges and in shadows, so only its surer half counts.
+  for (let p = 0; p < w * h; p++) { const a = Math.min(1, Math.max(0, (mask[p * 4] / 255 - 0.5) / 0.2)); d[p * 4 + 3] = a * 255; kept += a; }
+  if (kept < w * h * 0.01 || kept > w * h * 0.98) return null;
+  dropSpecks(d, w, h, kept * 0.005);
+  cleanEdge(d, w, h);
   ctx.putImageData(img, 0, 0);
   return trim(c, d, w, h);
+}
+
+/** Clears bits floating on their own that are smaller than `least` pixels. */
+function dropSpecks(d, w, h, least) {
+  const seen = new Uint8Array(w * h);
+  for (let start = 0; start < w * h; start++) {
+    if (seen[start] || !d[start * 4 + 3]) continue;
+    const bit = [start]; seen[start] = 1;
+    for (let n = 0; n < bit.length; n++) {
+      const p = bit[n], x = p % w;
+      for (const q of [x ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) if (q >= 0 && q < w * h && !seen[q] && d[q * 4 + 3]) { seen[q] = 1; bit.push(q); }
+    }
+    if (bit.length < least) for (const p of bit) d[p * 4 + 3] = 0;
+  }
+}
+
+/** Pixels along the edge have some backdrop color mixed in, so they take the color of the pixels just inside. */
+function cleanEdge(d, w, h) {
+  const around = p => [p - 1, p + 1, p - w, p + w].filter(q => q >= 0 && q < w * h), edge = new Set();
+  let rim = [];
+  for (let p = 0; p < w * h; p++) if (d[p * 4 + 3] && around(p).some(q => !d[q * 4 + 3])) { edge.add(p); rim.push(p); }
+  for (let n = 0; n < Math.max(w, h) / 400; n++) rim = rim.flatMap(p => around(p).filter(q => d[q * 4 + 3] && !edge.has(q) && edge.add(q)));
+  for (let n = 0; n < 8 && edge.size; n++) {
+    const next = [];
+    for (const p of edge) {
+      const inside = around(p).filter(q => d[q * 4 + 3] && !edge.has(q));
+      if (inside.length) next.push([p, [0, 1, 2].map(k => inside.reduce((s, q) => s + d[q * 4 + k], 0) / inside.length)]);
+    }
+    for (const [p, color] of next) { edge.delete(p); color.forEach((v, k) => { d[p * 4 + k] = v; }); }
+  }
 }
 
 function trim(c, d, w, h) {

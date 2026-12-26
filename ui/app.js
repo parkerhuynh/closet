@@ -122,7 +122,7 @@ const merge = (fields, found) => {
 const show = async c => { const blob = await new Promise(r => c.toBlob(r, 'image/png')); return URL.createObjectURL(blob); };
 
 async function setPhoto(draft, bytes, setColors = true) {
-  const full = shrink(await openPhoto(bytes)), cut = cutOut(full);
+  const full = shrink(await openPhoto(bytes)), cut = await cutOut(full).catch(e => { console.error(e); return null; });
   draft.photo = { full, cut, use: cut ?? full, src: await show(cut ?? full) };
   if (setColors) draft.fields.colors = readColors(cut ?? full, !!cut);
   // A file name, tag, link or person has already said what it is, so only fill a gap. Without a guess you pick the type yourself.

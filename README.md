@@ -31,7 +31,7 @@ The phone talks directly to the Mac, with nothing in the cloud. That means Close
 
 ## What uses AI and what doesn't
 
-One small image model fills in a piece's type and pattern when you add a photo. It ships inside the app and runs on your Mac, so photos aren't sent anywhere and there's nothing to pay per photo. It was trained by Marqo on shop photos, not on yours ([details](model/README.md)).
+Two image models run when you add a photo: one fills in the piece's type and pattern, the other removes the background. They ship inside the app and run on your Mac, so photos aren't sent anywhere and there's nothing to pay per photo. Others trained them, and not on your photos ([details](model/README.md)).
 
 Everything else is plain rules. Search and filters are text and tag matching. Outfits are scored by published styling rules (`lib/outfits.js`) plus a small statistical weight for each color, piece and pairing you react to. Tags are read by Tesseract, a text scanner bundled in the app. Nothing calls an online AI service.
 

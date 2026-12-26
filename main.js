@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import qrcode from 'qrcode-generator';
 import { createWorker } from 'tesseract.js';
 import { createPhoneServer } from './phone.js';
-import { recognize } from './look.js';
+import { recognize, findCutOut } from './look.js';
 import { findCity, forecast, parseCalendar } from './lib/day.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -133,6 +133,7 @@ handle('convertPhoto', async bytes => {
 });
 
 handle('recognize', bytes => recognize(Buffer.from(bytes)));
+handle('findCutOut', bytes => findCutOut(Buffer.from(bytes)));
 
 let reader;
 handle('readText', async bytes => {
