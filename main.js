@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import qrcode from 'qrcode-generator';
 import { createWorker } from 'tesseract.js';
 import { createPhoneServer } from './phone.js';
+import { recognize } from './look.js';
 import { findCity, forecast, parseCalendar } from './lib/day.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -130,6 +131,8 @@ handle('convertPhoto', async bytes => {
     return await readFile(path.join(dir, 'out.jpg'));
   } catch { throw friendly("That file couldn't be opened as a photo."); } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+handle('recognize', bytes => recognize(Buffer.from(bytes)));
 
 let reader;
 handle('readText', async bytes => {

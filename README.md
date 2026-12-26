@@ -13,7 +13,7 @@ Browse your own clothes like a store, and get outfits for the weather and what's
 
 ## Use
 
-- **Add** clothes from photos (one or a batch, iPhone photos included), a photo of a tag, or a link to the product page. Check the details, then save. The app can't tell a shirt from a sweater in a photo, so pick the type yourself unless the file name, tag or link says it.
+- **Add** clothes from photos (one or a batch, iPhone photos included), a photo of a tag, or a link to the product page. The type, use, color and pattern are filled in from the photo; size and brand need the tag or link. Check the details, then save. It can mix up lookalikes, such as a sweater and a sweatshirt.
 - **Closet** filters by category, type, color, size, use, brand, material, pattern, fit and your own tags.
 - **Cologne** is a shelf of its own, filtered by scent, use, brand and size. Outfits include one that suits the occasion and the weather.
 - **Outfits** suggests looks for an occasion, a calendar event or a day this week. Set your city and paste a private calendar link in **Settings**.
@@ -29,9 +29,11 @@ The phone talks directly to the Mac, with nothing in the cloud. That means Close
 
 <img src="docs/phone.png" width="260" alt="The closet on an iPhone, with sample clothes">
 
-## How it works without AI
+## What uses AI and what doesn't
 
-Search and filters are plain text and tag matching. Outfits are scored by published styling rules (`lib/outfits.js`) plus a small statistical weight for each color, piece and pairing you react to. Tags are read by Tesseract, a text scanner bundled in the app. Nothing calls an AI service.
+One small image model fills in a piece's type and pattern when you add a photo. It ships inside the app and runs on your Mac, so photos aren't sent anywhere and there's nothing to pay per photo. It was trained by Marqo on shop photos, not on yours ([details](model/README.md)).
+
+Everything else is plain rules. Search and filters are text and tag matching. Outfits are scored by published styling rules (`lib/outfits.js`) plus a small statistical weight for each color, piece and pairing you react to. Tags are read by Tesseract, a text scanner bundled in the app. Nothing calls an online AI service.
 
 Your closet, photos and reactions stay in `~/Library/Application Support/Closet/closet`. The app goes online only for the forecast and city search (Open-Meteo), your calendar link, and product links you paste.
 

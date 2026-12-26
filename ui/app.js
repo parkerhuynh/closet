@@ -1,5 +1,5 @@
 import { h, call, toast, onPhone, onChange, newId } from './dom.js';
-import { openPhoto, shrink, cutOut, readColors, forSaving, readTag } from './photo.js';
+import { openPhoto, shrink, cutOut, lookAt, readColors, forSaving, readTag } from './photo.js';
 import { TYPES, CATEGORIES, COLORS, PATTERNS, FITS, MATERIALS, SCENTS, OCCASIONS, typeOf } from '../lib/taxonomy.js';
 import { guess, parseLabel, parseProduct, parseScent } from '../lib/read.js';
 import { suggest, traits, learned, outfitKey, RULES } from '../lib/outfits.js';
@@ -125,6 +125,8 @@ async function setPhoto(draft, bytes, setColors = true) {
   const full = shrink(await openPhoto(bytes)), cut = cutOut(full);
   draft.photo = { full, cut, use: cut ?? full, src: await show(cut ?? full) };
   if (setColors) draft.fields.colors = readColors(cut ?? full, !!cut);
+  // A file name, tag, link or person has already said what it is, so only fill a gap. Without a guess you pick the type yourself.
+  if (!draft.fields.type) try { merge(draft.fields, await lookAt(full)); draft.guessed = true; } catch (e) { console.error(e); }
 }
 async function setTag(draft, bytes) {
   const img = shrink(await openPhoto(bytes), 1600);
@@ -172,7 +174,7 @@ function addPage(kind) {
   const link = h('input', { className: 'line', type: 'url', placeholder: 'https://', 'aria-label': 'Product link', required: true });
   const ways = h('div', { className: 'ways' },
     type ? h('section', {}, h('h2', {}, 'Photos of bottles'), h('p', {}, 'Stand each bottle against a plain wall so the background can be removed.'), filePick(onPhone ? 'Take or choose photos' : 'Choose photos', true, f => fromPhotos(f, false, type)))
-    : [h('section', {}, h('h2', {}, 'Photos of clothes'), h('p', {}, onPhone ? 'Take one now or choose a batch from your library. Lay each piece flat or hang it against a plain wall so the background can be removed.' : 'Choose one or a whole batch, or drag them here. Lay each piece flat or hang it against a plain wall so the background can be removed.'), filePick(onPhone ? 'Take or choose photos' : 'Choose photos', true, f => fromPhotos(f))),
+    : [h('section', {}, h('h2', {}, 'Photos of clothes'), h('p', {}, onPhone ? 'Take one now or choose a batch from your library. The type, color, use and pattern are filled in for you to check. Lay each piece flat or hang it against a plain wall so the background can be removed.' : 'Choose one or a whole batch, or drag them here. The type, color, use and pattern are filled in for you to check. Lay each piece flat or hang it against a plain wall so the background can be removed.'), filePick(onPhone ? 'Take or choose photos' : 'Choose photos', true, f => fromPhotos(f))),
     h('section', {}, h('h2', {}, 'Photo of a tag'), h('p', {}, 'Size, fabric, brand and care are read from the label. You can add a photo of the piece on the next screen.'), filePick(onPhone ? 'Take a photo of the tag' : 'Choose a tag photo', false, f => fromPhotos(f, true)))],
     h('section', {}, h('h2', {}, 'Link'), h('p', {}, `Paste the product page from the shop. The photo, name, brand and ${type ? 'scent' : 'color'} come with it.`),
       h('form', { onsubmit: e => { e.preventDefault(); fromLink(link.value, type); }, noValidate: true }, link, h('button', { className: 'btn' }, 'Get details'))));
@@ -222,7 +224,7 @@ function editPage() {
     h('div', { className: 'stage' }, p ? h('img', { src: p.src, alt: 'Photo of the piece' }) : draft.tag ? h('img', { src: draft.tag.src, alt: 'Photo of the tag' }) : h('span', { className: 'quiet' }, 'No photo yet'),
       h('div', { className: 'row tools' }, p?.cut && h('button', { type: 'button', onclick: async () => { p.use = p.use === p.cut ? p.full : p.cut; p.src = await show(p.use); again(); } }, p.use === p.cut ? 'Keep background' : 'Remove background'), picBtn, !scented && tagBtn)),
     h('div', { className: 'facts' }, h('form', { onsubmit: submit },
-      h('div', { className: 'row' }, h('h2', {}, draft.id ? 'Edit' : `New ${view.word}${total > 1 ? `, ${n} of ${total}` : ''}`)), draft.note && h('p', { className: 'error' }, draft.note),
+      h('div', { className: 'row' }, h('h2', {}, draft.id ? 'Edit' : `New ${view.word}${total > 1 ? `, ${n} of ${total}` : ''}`)), draft.note && h('p', { className: 'error' }, draft.note), draft.guessed && h('p', { className: 'quiet' }, 'Filled in from the photo. Check the type, use and pattern before you save.'),
       select('type', 'Type', [h('option', { value: '', selected: !f.type }, 'Choose…'), slots], () => { f.uses = [...TYPES[f.type]?.uses ?? []]; again(); }),
       scented ? picks('scents', 'Scent', Object.keys(SCENTS)) : picks('colors', 'Color', Object.keys(COLORS), swatch),
       h('div', { className: 'two' }, text('name', 'Name', { placeholder: named() }), text('brand', 'Brand', { list: 'brands' })), h('datalist', { id: 'brands' }, ownBrands().map(b => h('option', { value: b }))),

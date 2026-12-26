@@ -19,6 +19,15 @@ export function shrink(img, max = MAX) {
   return draw(img, Math.round(img.width * k), Math.round(img.height * k));
 }
 
+/** Guesses the type and pattern of what a photo shows. The model wants a small square, so the rest is filled with white. */
+export async function lookAt(source) {
+  const side = 224, k = side / Math.max(source.width, source.height), w = source.width * k, h = source.height * k;
+  const c = Object.assign(document.createElement('canvas'), { width: side, height: side }), ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, side, side); ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(source, (side - w) / 2, (side - h) / 2, w, h);
+  return call('recognize', new Uint8Array(ctx.getImageData(0, 0, side, side).data.filter((_, i) => i % 4 < 3)));
+}
+
 /** Clears a plain backdrop by flooding in from the edges. Returns null when the backdrop isn't plain enough. */
 export function cutOut(source) {
   const { width: w, height: h } = source, c = draw(source, w, h), ctx = c.getContext('2d'), img = ctx.getImageData(0, 0, w, h), d = img.data;

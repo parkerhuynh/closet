@@ -13,6 +13,7 @@
   "dependencies": {
     "@tesseract.js-data/eng": "^1.0.0",
     "ical.js": "^2.2.1",
+    "onnxruntime-node": "^1.31.1",
     "qrcode-generator": "^2.0.4",
     "tesseract.js": "^7.0.0"
   },
@@ -31,10 +32,14 @@
       "main.js",
       "preload.cjs",
       "phone.js",
+      "look.js",
+      "model",
       "lib",
       "ui",
       "package.json",
-      "!node_modules/@tesseract.js-data/eng/4.0.0/**"
+      "!node_modules/@tesseract.js-data/eng/4.0.0/**",
+      "!node_modules/onnxruntime-node/bin/*/{linux,win32}/**",
+      "!node_modules/onnxruntime-node/bin/*/darwin/arm64/libonnxruntime.*.*.*.dylib"
     ],
     "mac": {
       "category": "public.app-category.lifestyle",

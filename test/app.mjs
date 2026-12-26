@@ -29,6 +29,14 @@ await step('sideways tag', async () => {
   assert.ok((await page.$$eval('.picks button[aria-pressed=true]', b => b.map(x => x.textContent))).includes('Wool'));
   await page.click('text=Discard');
 });
+await step('details from a photo', async () => {
+  for (const [file, type, pattern, use] of [['photo-1.jpg', 'Running shoes', 'Solid', 'Athletic'], ['photo-2.jpg', 'Sweater', 'Solid', 'Casual'], ['photo-3.jpg', 'Shorts', 'Striped', 'Outdoors']]) {
+    await add(1, fixture(file));
+    assert.deepEqual([await page.inputValue('form select >> nth=0'), await page.inputValue('form select >> nth=2')], [type, pattern], file);
+    assert.ok(await page.$(`.picks button[aria-pressed=true]:has-text("${use}")`)); assert.ok(await page.$('text=Filled in from the photo'));
+    await page.click('text=Discard');
+  }
+});
 if (process.platform === 'darwin') await step('iPhone photo', async () => {
   const heic = path.join(data, 'black-jeans.heic');
   execFileSync('sips', ['-s', 'format', 'heic', fixture('navy-blazer.jpg'), '--out', heic]);
