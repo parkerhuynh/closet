@@ -103,6 +103,8 @@ export function readColors(source, isCut) {
   return ranked.filter(([, n], i) => i === 0 || n > total * 0.2).slice(0, 3).map(([n]) => n);
 }
 
+// Safari can't write WebP and falls back to PNG, which is right for cut-outs but huge for full photos.
+export const forSaving = async (canvas, isCut) => { const b = await toBytes(canvas); return b[0] === 0x89 && !isCut ? toBytes(canvas, 'image/jpeg') : b; };
 export const toBytes = async (canvas, type = 'image/webp', quality = 0.88) => new Uint8Array(await (await new Promise(r => canvas.toBlob(r, type, quality))).arrayBuffer());
 
 /** Reads the words on a tag, turning the photo if it was taken sideways. */

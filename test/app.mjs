@@ -34,6 +34,23 @@ if (process.platform === 'darwin') await step('iPhone photo', async () => {
   execFileSync('sips', ['-s', 'format', 'heic', fixture('navy-blazer.jpg'), '--out', heic]);
   await add(1, heic); assert.ok(await page.$('.stage img')); await page.click('text=Discard');
 });
+await step('phone', async () => {
+  await page.click('text=Settings'); await page.click('text=Connect a phone'); await page.waitForSelector('.qr');
+  const { value } = await page.evaluate(() => window.desktop.phoneInfo()), link = new URL(value.link);
+  const base = `http://127.0.0.1:${link.port}/${link.pathname.split('/')[1]}`;
+  const ask = (name, ...args) => fetch(`${base}/api/${name}`, { method: 'POST', body: JSON.stringify(args) });
+  assert.equal((await fetch(`${base}/ui/index.html`)).status, 200);
+  const { value: db } = await (await ask('load')).json();
+  assert.equal(db.items.length, 1); assert.equal(db.settings.phone, undefined);
+  // Wrong code, files outside the app, and Mac-only requests all look like nothing is there.
+  assert.equal((await fetch(`${base}x/ui/index.html`)).status, 404);
+  for (const p of ['photos/..%2fcloset.json', 'lib/..%2f..%2fpackage.json', 'ui/%2e%2e%2fmain.js']) assert.equal((await fetch(`${base}/${p}`)).status, 404, p);
+  for (const n of ['phoneInfo', 'showData', 'constructor']) assert.equal((await ask(n)).status, 404, n);
+  await ask('putItem', { ...db.items[0], name: 'Renamed on the phone' });
+  await page.click('nav >> text=Closet'); await page.waitForSelector('text=Renamed on the phone');
+  await page.click('text=Settings'); await page.click('text=Turn off'); await page.waitForSelector('text=Connect a phone');
+  await assert.rejects(fetch(`${base}/ui/index.html`));
+});
 if (process.env.LIVE) {
   await step('live weather', async () => {
     await page.click('text=Settings'); await page.fill('[aria-label=City]', 'Chicago'); await page.click('text=Find city'); await page.click('button:has-text("Chicago, Illinois")');

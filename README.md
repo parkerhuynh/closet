@@ -18,6 +18,16 @@ Browse your own clothes like a store, and get outfits for the weather and what's
 - **Outfits** suggests looks for an occasion, a calendar event or a day this week. Set your city and paste a private calendar link in **Settings**.
 - **Love**, **Wear** and **Not for me** teach it your taste. **Style** shows what it has picked up and the styling rules it starts from, with sources.
 
+## Use it on your iPhone
+
+1. On the Mac, open **Settings** and click **Connect a phone**. If macOS asks whether Closet may accept incoming connections, allow it.
+2. Scan the code with the iPhone camera and open the link in Safari. Tap **Share**, then **Add to Home Screen** to keep it like an app.
+3. Tap **Add** to take photos. They land in the closet on your Mac, and changes on either one show up on the other.
+
+The phone talks directly to the Mac, with nothing in the cloud. That means Closet has to be open, the Mac awake, and both on the same Wi-Fi. The connection is protected by the secret code but not encrypted, so use it on your home Wi-Fi.
+
+<img src="docs/phone.png" width="260" alt="The closet on an iPhone, with sample clothes">
+
 ## How it works without AI
 
 Search and filters are plain text and tag matching. Outfits are scored by published styling rules (`lib/outfits.js`) plus a small statistical weight for each color, piece and pairing you react to. Tags are read by Tesseract, a text scanner bundled in the app. Nothing calls an AI service.

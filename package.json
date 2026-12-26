@@ -13,6 +13,7 @@
   "dependencies": {
     "@tesseract.js-data/eng": "^1.0.0",
     "ical.js": "^2.2.1",
+    "qrcode-generator": "^2.0.4",
     "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
@@ -29,6 +30,7 @@
     "files": [
       "main.js",
       "preload.cjs",
+      "phone.js",
       "lib",
       "ui",
       "package.json",
@@ -46,9 +48,8 @@
         }
       ],
       "artifactName": "Closet-${arch}.${ext}",
-      "sign": {
-        "identity": "-"
-      }
+      "identity": "-",
+      "hardenedRuntime": false
     }
   }
 }
