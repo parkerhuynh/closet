@@ -68,6 +68,17 @@ await step('phone', async () => {
   for (const n of ['phoneInfo', 'showData', 'constructor']) assert.equal((await ask(n)).status, 404, n);
   await ask('putItem', { ...db.items[0], name: 'Renamed on the phone' });
   await page.click('nav >> text=Closet'); await page.waitForSelector('text=Renamed on the phone');
+  // The phone's own screens: scan a piece, then its tag, then save.
+  const [scr] = await Promise.all([app.waitForEvent('window'), app.evaluate(({ BrowserWindow }, url) => { new BrowserWindow({ width: 390, height: 844 }).loadURL(url); }, value.link)]);
+  scr.setDefaultTimeout(40000); scr.on('pageerror', e => { console.error(e); process.exitCode = 1; });
+  const camera = 'nav input[capture=environment]';
+  await scr.setInputFiles(camera, fixture('photo-2.jpg')); await scr.waitForSelector('.tools >> text=Keep background');
+  assert.equal(await scr.inputValue('form select >> nth=0'), 'Sweater');
+  await scr.waitForSelector('nav >> text="Scan"'); await scr.setInputFiles(camera, fixture('tag-side.jpg')); await scr.waitForSelector('text=Read the tag');
+  assert.deepEqual([await scr.inputValue('form select >> nth=0'), await scr.inputValue('form .two input >> nth=1'), await scr.inputValue('form .two input >> nth=2')], ['Sweater', 'Uniqlo', 'L']);
+  await scr.click('form .main'); await scr.waitForSelector('.cell:has-text("Sweater")'); await page.waitForSelector('.cell:has-text("Sweater")');
+  await ask('removeItem', (await (await ask('load')).json()).value.items.find(i => i.type === 'Sweater').id);
+  await scr.close();
   await page.click('text=Settings'); await page.click('text=Turn off'); await page.waitForSelector('text=Connect a phone');
   await assert.rejects(fetch(`${base}/ui/index.html`));
 });

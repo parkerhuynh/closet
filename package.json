@@ -34,6 +34,7 @@
       "phone.js",
       "look.js",
       "model",
+      "update.js",
       "lib",
       "ui",
       "package.json",
@@ -47,6 +48,12 @@
       "target": [
         {
           "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
           "arch": [
             "arm64"
           ]

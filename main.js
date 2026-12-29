@@ -10,6 +10,7 @@ import qrcode from 'qrcode-generator';
 import { createWorker } from 'tesseract.js';
 import { createPhoneServer } from './phone.js';
 import { recognize, findCutOut } from './look.js';
+import { createUpdater, PAGE } from './update.js';
 import { findCity, forecast, parseCalendar } from './lib/day.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -196,6 +197,15 @@ handle('phoneOn', async () => {
 }, { macOnly: true });
 handle('phoneOff', async () => { await opening; phone.stop(); db.settings.phone = null; await persist(); }, { macOnly: true });
 opening.then(() => { const p = db.settings.phone; if (p) return phone.start(p.token, p.port, true); }).catch(err => console.error('phone', err.message));
+
+// ---------- Updates ----------
+
+const updater = createUpdater({ changed: () => win?.webContents.send('changed') });
+handle('updateInfo', () => updater.info(), { macOnly: true });
+handle('checkUpdate', () => updater.check(), { macOnly: true });
+handle('openDownload', () => shell.openExternal(PAGE), { macOnly: true });
+handle('restartToUpdate', async () => { await saving.catch(() => {}); app.relaunch(); app.quit(); }, { macOnly: true });
+app.whenReady().then(() => updater.start());
 
 // Shop pages load in a hidden, locked-down window with no access to the closet, because many build their page with scripts.
 const READ_PAGE = `(() => {

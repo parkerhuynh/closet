@@ -1,20 +1,26 @@
 name: Build the Mac app
 on:
+  # Changing the notes on main publishes a release. A run started by hand only builds and tests.
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: [NOTES.md]
   workflow_dispatch:
 permissions:
   contents: write
+concurrency: release
 jobs:
   build:
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    env: { GH_TOKEN: '${{ github.token }}' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm test
+      # Every build gets a later version than the last, so installed copies know to update.
+      - run: npm version --no-git-tag-version --allow-same-version "1.0.$GITHUB_RUN_NUMBER"
       - run: npm run dist
       - name: Check the built app
         env: { LIVE: '1' }
@@ -22,8 +28,19 @@ jobs:
           codesign --verify --deep --strict --verbose=2 dist/mac-arm64/Closet.app
           npm i --no-save playwright-core
           node test/app.mjs dist/mac-arm64/Closet.app/Contents/MacOS/Closet
+      - name: Update an older version to this one
+        run: |
+          node test/update.mjs dist
+          # Then the version people have now, once there is one.
+          if gh release view > /dev/null; then
+            gh release download -p Closet-arm64.zip -D old
+            ditto -x -k old/Closet-arm64.zip old
+            node test/update.mjs dist old/Closet.app
+          fi
       - uses: actions/upload-artifact@v4
         with: { name: Closet, path: dist/*.dmg }
-      - if: startsWith(github.ref, 'refs/tags/')
-        env: { GH_TOKEN: '${{ github.token }}' }
-        run: gh release upload "$GITHUB_REF_NAME" dist/*.dmg --clobber || gh release create "$GITHUB_REF_NAME" dist/*.dmg --title "Closet ${GITHUB_REF_NAME#v}" --notes "Download Closet-arm64.dmg, open it, and drag Closet to Applications. The README covers the first launch."
+      - name: Publish the release
+        if: github.event_name == 'push'
+        run: |
+          { cat NOTES.md; printf '\nNew here? Download **Closet-arm64.dmg** and follow the [install steps](https://github.com/%s#install). If you have Closet already, it updates itself.\n' "$GITHUB_REPOSITORY"; } > body.md
+          gh release create "v1.0.$GITHUB_RUN_NUMBER" dist/Closet-arm64.dmg dist/Closet-arm64.zip --target "$GITHUB_SHA" --title "Closet 1.0.$GITHUB_RUN_NUMBER" --notes-file body.md

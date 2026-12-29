@@ -1,0 +1,3 @@
+- Closet now updates itself. New versions download in the background and go in when you quit.
+- Settings shows what's new in each version.
+- On the iPhone, a Scan button opens the camera. Scan a piece, then its tag, and both go into one entry.

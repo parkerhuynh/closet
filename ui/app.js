@@ -1,17 +1,18 @@
 import { h, call, toast, onPhone, onChange, newId } from './dom.js';
 import { openPhoto, shrink, cutOut, lookAt, readColors, forSaving, readTag } from './photo.js';
 import { TYPES, CATEGORIES, COLORS, PATTERNS, FITS, MATERIALS, SCENTS, OCCASIONS, typeOf } from '../lib/taxonomy.js';
-import { guess, parseLabel, parseProduct, parseScent } from '../lib/read.js';
+import { guess, isLabel, parseLabel, parseProduct, parseScent } from '../lib/read.js';
 import { suggest, pack, gaps, traits, learned, outfitKey, RULES } from '../lib/outfits.js';
 import { occasionFor } from '../lib/events.js';
 import { readAsk, readSearch, fits, dayKey } from '../lib/ask.js';
 
 const $ = id => document.getElementById(id);
-let db;
+let db, update;
 const byId = id => db.items.find(i => i.id === id);
 const ownBrands = () => [...new Set(db.items.map(i => i.brand).filter(Boolean))];
 const save = (name, ...args) => call(name, ...args).catch(e => { toast(`Not saved. ${e.message}`); refresh(); });
-const refresh = async () => { db = await call('load'); if (location.hash !== '#/edit' && !document.activeElement?.matches('main input')) render(); };
+const load = async () => { db = await call('load'); if (!onPhone) update = await call('updateInfo'); };
+const refresh = async () => { await load(); if (location.hash !== '#/edit' && !document.activeElement?.matches('main input')) render(); };
 const wears = item => db.feedback.filter(f => f.kind === 'wear' && f.items.includes(item.id)).length;
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const photo = (item, alt = item.name) => item.photo ? h('img', { src: `../photos/${item.photo}`, alt, loading: 'lazy' }) : h('span', { className: 'nophoto' }, item.name);
@@ -130,10 +131,10 @@ async function setPhoto(draft, bytes, setColors = true) {
   // A file name, tag, link or person has already said what it is, so only fill a gap. Without a guess you pick the type yourself.
   if (!draft.fields.type) try { merge(draft.fields, await lookAt(full)); draft.guessed = true; } catch (e) { console.error(e); }
 }
-async function setTag(draft, bytes) {
-  const img = shrink(await openPhoto(bytes), 1600);
+async function setTag(draft, bytes, onlyLabels) {
+  const img = shrink(await openPhoto(bytes), 1600), found = parseLabel(await readTag(img), ownBrands());
+  if (onlyLabels && !isLabel(found)) return null;
   draft.tag = { use: img, src: await show(img) };
-  const found = parseLabel(await readTag(img), ownBrands());
   merge(draft.fields, found);
   return Object.keys(found);
 }
@@ -169,7 +170,23 @@ async function fromLink(link, type) {
   } catch (e) { status(e.message, true); }
 }
 const status = (text, bad) => { const el = $('status'); if (el) { el.textContent = text; el.className = bad ? 'error' : 'busy'; } document.querySelectorAll('.ways .btn').forEach(b => { b.disabled = !!text && !bad; }); };
-const filePick = (label, multiple, use) => { const input = h('input', { type: 'file', accept: onPhone ? 'image/*' : 'image/*,.heic,.heif', multiple, onchange: () => { const files = [...input.files]; input.value = ''; if (files.length) use(files); } }); return h('label', { className: 'btn' }, label, input); };
+const filePick = (label, multiple, use, extra) => { const input = h('input', { type: 'file', accept: onPhone ? 'image/*' : 'image/*,.heic,.heif', multiple, ...extra, onchange: () => { const files = [...input.files]; input.value = ''; if (files.length) use(files); } }); return h('label', { className: 'btn' }, label, input); };
+
+// One button for clothes and tags: the camera opens, and the words in the photo tell which it is.
+// It is made once, because an iPhone loses the photo if the button is replaced while the camera is open.
+const scanBtn = onPhone && filePick('Scan', false, scan, { capture: 'environment' });
+async function scan([file]) {
+  const input = scanBtn.querySelector('input'), open = () => location.hash === '#/edit' ? queue[0] : undefined;
+  scanBtn.firstChild.textContent = 'Reading…'; scanBtn.classList.add('wait'); input.disabled = true;
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer()), draft = { fields: blank() }, found = await setTag(draft, bytes, true), now = open();
+    // A scan on the check screen fills in what that piece still lacks. Anything else is another piece.
+    if (now && found && !now.tag) { now.tag = draft.tag; merge(now.fields, draft.fields); toast('Read the tag'); render(); return; }
+    if (now && !found && !now.photo) { await setPhoto(now, bytes, !now.fields.colors.length); render(); return; }
+    if (!found) await setPhoto(draft, bytes);
+    if (open()) { queue.push(draft); total++; toast('Added to the pieces to check'); } else { queue = [draft]; total = 1; go('#/edit'); }
+  } catch (e) { console.error(e); toast(e.message); } finally { scanBtn.firstChild.textContent = 'Scan'; scanBtn.classList.remove('wait'); input.disabled = false; }
+}
 
 function addPage(kind) {
   const type = kind === 'cologne' ? 'Cologne' : undefined;
@@ -438,6 +455,20 @@ function phoneSection() {
   return h('section', {}, h('h2', {}, 'Phone'), box);
 }
 
+function updateSection() {
+  const button = (label, name, main) => h('div', {}, h('button', { className: main ? 'btn main' : 'btn', onclick: () => call(name).catch(e => toast(e.message)) }, label));
+  const [text, action] = {
+    ready: [`Version ${update.next} is ready. It goes in when you quit Closet, or now if you restart.`, button('Restart and update', 'restartToUpdate', true)],
+    downloading: [`Downloading version ${update.next}…`], checking: ['Checking for a new version…'],
+    stuck: [`Version ${update.next} is out, but Closet couldn't replace itself. Download it and drag it to Applications.`, button('Open the download page', 'openDownload')],
+    error: ["The last check for a new version didn't work.", button('Try again', 'checkUpdate')],
+    current: ['Closet is up to date. It checks on its own and gets new versions for you.', button('Check now', 'checkUpdate')],
+  }[update.state] ?? [];
+  return text && h('section', {}, h('h2', {}, 'Updates'), h('div', { className: 'stack' }, h('div', { className: 'stack', role: 'status' }, h('p', {}, text), action),
+    (update.notes ?? []).map(n => h('div', {}, h('p', {}, h('b', {}, `What's new in ${n.version}`)), h('ul', {}, n.lines.map(l => h('li', {}, l))))),
+    h('p', { className: 'quiet' }, `You have version ${update.version}. Your clothes, photos and settings are kept apart from the app, so updating leaves them alone.`)));
+}
+
 function settingsPage() {
   const s = db.settings, note = h('div', { className: 'stack', role: 'status' }), calNote = h('p', { role: 'status' });
   const city = h('input', { className: 'line', placeholder: s.city?.name ?? 'City', 'aria-label': 'City' });
@@ -455,6 +486,7 @@ function settingsPage() {
     } catch (err) { calNote.className = 'error'; calNote.textContent = err.message; }
   };
   return h('div', { className: 'page' }, intro('Settings', onPhone ? 'Your closet, photos and reactions are stored on your Mac.' : 'Your closet, photos and reactions are stored on this computer only.'), h('div', { className: 'sections' },
+    !onPhone && update.state === 'ready' && updateSection(),
     !onPhone && phoneSection(),
     h('section', {}, h('h2', {}, 'Weather'), h('div', { className: 'stack' }, h('p', {}, s.city ? `Using ${s.city.name}.` : 'Choose your city to match outfits to the temperature.'), h('form', { onsubmit: find }, city, h('div', {}, h('button', { className: 'btn' }, s.city ? 'Change city' : 'Find city'))), note,
       h('div', { className: 'row' }, 'Temperature in', ['F', 'C'].map(u => h('button', { className: s.units === u ? 'on' : '', 'aria-pressed': String(s.units === u), onclick: () => { s.units = u; shownFor = null; save('setUnits', u); render(); } }, `°${u}`))))),
@@ -462,6 +494,7 @@ function settingsPage() {
       h('p', {}, 'Paste a private calendar link. The app only reads it, and the link never leaves this computer except to fetch your events.'),
       h('ol', {}, h('li', {}, h('b', {}, 'Google: '), 'open Calendar settings in a browser, choose your calendar on the left, then copy "Secret address in iCal format".'), h('li', {}, h('b', {}, 'Outlook: '), 'Settings, Shared calendars, Publish a calendar, then copy the ICS link.'), h('li', {}, h('b', {}, 'iCloud: '), 'share the calendar as a Public Calendar and copy its link. Anyone with that link can see it.')),
       h('form', { onsubmit: connect }, url, h('div', {}, h('button', { className: 'btn' }, 'Connect calendar'))), calNote)),
+    !onPhone && update.state !== 'ready' && updateSection(),
     !onPhone && h('section', {}, h('h2', {}, 'Your data'), h('div', { className: 'stack' }, h('p', {}, 'Copy this folder to back up your closet or move it to another computer.'), h('div', {}, h('button', { className: 'btn', onclick: () => call('showData') }, 'Show folder'))))));
 }
 
@@ -473,7 +506,7 @@ function render() {
   const [, page, id] = location.hash.split('/');
   const focus = document.activeElement?.closest('main') ? [...document.querySelectorAll('main button, main input, main select')].indexOf(document.activeElement) : -1;
   const side = document.querySelector('.side')?.scrollTop;
-  $('nav').replaceChildren(...links(NAV)); $('side-nav').replaceChildren(...links([[addLink(), 'Add'], ['#/settings', 'Settings']]));
+  $('nav').replaceChildren(...links(NAV)); if (scanBtn) $('nav').children[1].after(scanBtn); $('side-nav').replaceChildren(...links([...(update?.state === 'ready' ? [['#/settings/update', 'Update']] : []), [addLink(), 'Add'], ['#/settings', 'Settings']]));
   $('main').replaceChildren({ item: () => itemPage(id), cologne: () => closetPage(colognes), add: () => addPage(id), edit: editPage, today: todayPage, pack: () => packPage(id), saved: savedPage, style: stylePage, settings: settingsPage }[page]?.() ?? closetPage(clothes));
   const next = document.querySelector('.side'); if (next && side) next.scrollTop = side;
   if (focus >= 0) document.querySelectorAll('main button, main input, main select')[focus]?.focus({ preventScroll: true });
@@ -484,7 +517,7 @@ $('search').addEventListener('input', () => { if (location.hash === view.hash) r
 addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => e.preventDefault());
 
 try {
-  db = await call('load');
+  await load();
   if (onPhone) document.body.classList.add('phone');
   if (!location.hash) history.replaceState(null, '', '#/closet');
   render();
