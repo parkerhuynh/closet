@@ -104,7 +104,7 @@ form { display: grid; gap: 18px; }
 .sections section { display: grid; grid-template-columns: 180px minmax(0, 560px); gap: 24px; padding: 24px 0 36px; border-bottom: 1px solid var(--line); }
 .sections p { line-height: 1.4; }
 .sections .stack { display: grid; gap: 14px; }
-.sections ol { padding-left: 18px; display: grid; gap: 4px; line-height: 1.4; }
+.sections :is(ol, ul) { padding-left: 18px; display: grid; gap: 4px; line-height: 1.4; }
 .bars { display: grid; grid-template-columns: minmax(0, 1fr) 140px; gap: 6px 16px; align-items: center; }
 .bars i { height: 7px; background: #000; display: block; }
 .bars i.no { background: repeating-linear-gradient(90deg, #000 0 1px, transparent 1px 4px); }

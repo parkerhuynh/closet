@@ -1,0 +1,2 @@
+- Closet now updates itself. New versions download in the background and go in when you quit.
+- Settings shows what's new in each version.

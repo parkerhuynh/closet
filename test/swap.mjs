@@ -1,0 +1,21 @@
+// One-off: the build people have now, with a piece added through its own screens in the default data folder, replaced by hand with the new build.
+import { _electron } from 'playwright-core';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, readdirSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+const [old, next] = process.argv.slice(2), app = '/Applications/Closet.app', dir = path.join(os.homedir(), 'Library/Application Support/Closet/closet');
+const start = async () => { const run = await _electron.launch({ executablePath: `${app}/Contents/MacOS/Closet` }); const page = await run.firstWindow(); page.setDefaultTimeout(60000); return [run, page]; };
+const snap = () => { const d = JSON.parse(readFileSync(path.join(dir, 'closet.json'))); return { items: d.items, feedback: d.feedback, photos: readdirSync(path.join(dir, 'photos')).map(f => [f, readFileSync(path.join(dir, 'photos', f)).toString('base64')]) }; };
+execFileSync('ditto', [old, app]);
+let [run, page] = await start();
+assert.equal(await page.evaluate(() => 'updateInfo' in window.desktop), false);
+await page.click('#side-nav >> text=Add'); await page.setInputFiles('.ways section:nth-child(1) input', new URL('fixtures/navy-blazer.jpg', import.meta.url).pathname);
+await page.waitForSelector('form .main'); await page.click('form .main'); await page.waitForSelector('.cell img'); await run.close();
+const before = snap(); assert.equal(before.items.length, 1); assert.equal(before.photos.length, 1);
+execFileSync('rm', ['-rf', app]); execFileSync('ditto', [next, app]);
+[run, page] = await start();
+assert.equal(await page.evaluate(() => 'updateInfo' in window.desktop), true);
+await page.waitForFunction(() => document.querySelector('.cell img')?.naturalWidth > 0); await run.close();
+assert.deepEqual(snap(), before); console.log('ok the current build replaced by hand keeps the piece and its photo');

@@ -5,6 +5,7 @@ import { suggest, pack, gaps, learn, learned, traits, outfitKey, warmthNeeded } 
 import { parseCalendar, parseForecast } from '../lib/day.js';
 import { occasionFor } from '../lib/events.js';
 import { readAsk, readSearch, fits } from '../lib/ask.js';
+import { isNewer, releaseNotes } from '../lib/version.js';
 import { TYPES, COLORS, OCCASIONS } from '../lib/taxonomy.js';
 
 test('reads clothing details from product titles', () => {
@@ -54,6 +55,12 @@ test('reads colognes', () => {
   assert.equal(guess('Leather jacket').type, 'Leather jacket');
   const { item, about } = parseProduct({ url: 'https://x.test/p', title: 'Terre', jsonld: [JSON.stringify({ '@type': 'Product', name: 'Terre Eau de Parfum', description: 'Vetiver and pepper, 50 ml' })] });
   assert.equal(item.type, 'Cologne'); assert.deepEqual(parseScent(about), { scents: ['Woody', 'Spicy'], size: '50 ml' });
+});
+
+test('only moves to a later version', () => {
+  assert.deepEqual(releaseNotes('- One\r\n- Two\n\nInstall it like this.'), ['One', 'Two']); assert.deepEqual(releaseNotes(null), []);
+  assert.ok(isNewer('1.0.10', '1.0.9') && isNewer('2.0.0', '1.9.9'));
+  for (const v of ['1.0.9', '1.0.8', '0.9.99', 'latest', '1.1', '1.0.10-beta', 'undefined']) assert.ok(!isNewer(v, '1.0.9'), v);
 });
 
 let n = 0;

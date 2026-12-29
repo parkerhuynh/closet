@@ -7,9 +7,15 @@ Browse your own clothes like a store, and get outfits for the weather and what's
 
 ## Install
 
-1. Open the newest green run on the [builds page](../../actions/workflows/release.yml?query=is%3Asuccess), and download **Closet** under Artifacts. Unzip it, open `Closet-arm64.dmg`, and drag **Closet** to Applications. It needs a Mac with Apple silicon.
+1. Download [Closet-arm64.dmg](../../releases/latest/download/Closet-arm64.dmg), open it, and drag **Closet** to Applications, replacing the old copy if you have one. It needs a Mac with Apple silicon.
 2. Open Closet. macOS will say it can't verify the app, because it isn't signed with a paid Apple developer account. Click **Done**.
 3. Go to **System Settings > Privacy & Security**, scroll down, and click **Open Anyway** next to Closet. You only do this once.
+
+## Updates
+
+Closet checks this page for a new version when it opens and every six hours. It downloads the version in the background, checks it, and puts it in when you quit. **Settings** shows what's new. Each update is the whole app, about 300 MB.
+
+Updating only replaces the app. Your clothes, photos and settings live in a separate folder, and it doesn't touch them.
 
 ## Use
 
@@ -36,7 +42,7 @@ Two image models run when you add a photo: one fills in the piece's type and pat
 
 Everything else is plain rules. Search, filters and the box on the Outfits page match words and tags (`lib/ask.js`). Outfits are scored by published styling rules (`lib/outfits.js`) plus a small statistical weight for each color, piece and pairing you react to. Tags are read by Tesseract, a text scanner bundled in the app. Nothing calls an online AI service.
 
-Your closet, photos and reactions stay in `~/Library/Application Support/Closet/closet`. The app goes online only for the forecast and city search (Open-Meteo), the place you're packing for, your calendar link, and product links you paste.
+Your closet, photos and reactions stay in `~/Library/Application Support/Closet/closet`. The app goes online only for the forecast and city search (Open-Meteo), the place you're packing for, your calendar link, product links you paste, and new versions from GitHub.
 
 ## Develop
 
@@ -47,4 +53,4 @@ npm test         # rules, tag reading, calendar
 npm run dist     # build the .dmg (on a Mac)
 ```
 
-To make a new download, press **Run workflow** on the builds page. Builds are kept for 90 days. For a permanent one, publish a release on GitHub with a tag like `v1.0.0`, and the tested `.dmg` is attached to it.
+To publish an update, put its patch notes in `NOTES.md`, one `- ` line each, and push to `main`. GitHub builds the app, tests it, updates the previous release to it with clothes saved, and only then publishes it. Pushing anything else publishes nothing, and **Run workflow** on the [builds page](../../actions/workflows/release.yml) builds and tests without publishing.
