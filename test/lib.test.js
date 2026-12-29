@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { guess, parseLabel, parseProduct, parseScent } from '../lib/read.js';
-import { suggest, pack, learn, learned, traits, outfitKey, warmthNeeded } from '../lib/outfits.js';
+import { suggest, pack, gaps, learn, learned, traits, outfitKey, warmthNeeded } from '../lib/outfits.js';
 import { parseCalendar, parseForecast } from '../lib/day.js';
 import { occasionFor } from '../lib/events.js';
 import { readAsk, readSearch, fits } from '../lib/ask.js';
@@ -174,6 +174,7 @@ test('reads plans, trips and questions', () => {
   assert.deepEqual(ask('5 day trip to New York for work from Jan 4').trip, { days: 5, city: 'New York', start: '2027-01-04', occasion: 'Work' });
   assert.deepEqual(ask('a weekend in Rio de Janeiro').trip, { days: 3, city: 'Rio de Janeiro', start: null, occasion: 'Casual' });
   assert.equal(ask('4 nights in Tokyo').trip.days, 5); assert.equal(ask('pack 90 days').trip.days, 14); assert.equal(ask('What to pack for Paris in March').trip.city, 'Paris');
+  assert.ok(ask('what am I missing?').gaps); assert.ok(ask('what should I buy').gaps);
   assert.equal(ask('do I own white sneakers?').search, 'do I own white sneakers?');
   assert.deepEqual(readSearch('Do I own any white sneakers?'), { asked: true, words: ['white', 'sneaker'] });
   assert.ok(fits('black puffer outerwear', readSearch('do I have a black jacket?'))); assert.ok(!fits('black puffer outerwear', readSearch('black jacket')));
@@ -188,4 +189,13 @@ test('packs light', () => {
   const separate = new Set(suggest(closet, [], { occasion: 'Casual', tempF: 60 }, 5).outfits.flatMap(o => o.items.map(i => i.id)));
   assert.ok(bag.size <= separate.size, `${bag.size} packed, ${separate.size} without packing light`);
   assert.deepEqual(pack([], [], days).missing[0].slots, ['top', 'bottom', 'shoes']);
+});
+
+test('finds gaps', () => {
+  const few = closet.filter(i => ['White T-shirt', 'Blue Jeans', 'White Sneakers', 'Navy Blazer'].includes(i.name)), g = gaps(few, []);
+  assert.deepEqual(g.occasions.find(o => o.occasion === 'Formal').slots, ['top', 'bottom', 'shoes']); assert.ok(!g.occasions.some(o => o.occasion === 'Casual'));
+  assert.ok(g.warm && g.rain && g.adds.length); assert.ok(!g.adds.some(a => few.some(i => i.name === a.name)));
+  const all = gaps(closet, []); assert.ok(!all.warm && !all.rain); assert.deepEqual(all.occasions, []);
+  const big = Array.from({ length: 10 }, () => closet.map(i => ({ ...i, id: `g${n++}` }))).flat(), t = performance.now();
+  gaps(big, []); const ms = performance.now() - t; assert.ok(ms < 3000, `${ms} ms`); console.log(`gaps in ${big.length} pieces: ${Math.round(ms)} ms`);
 });

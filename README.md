@@ -18,7 +18,7 @@ Browse your own clothes like a store, and get outfits for the weather and what's
 - **Cologne** is a shelf of its own, filtered by scent, use, brand and size. Outfits include one that suits the occasion and the weather.
 - **Outfits** suggests looks for an occasion, a calendar event or a day this week. Set your city and paste a private calendar link in **Settings**.
 - **Ask** in the box on the Outfits page: "dinner tonight" or "wedding on Saturday" gives looks for that plan, and "pack for 5 days in Paris" gives a packing list and an outfit a day from as few pieces as it can. "Do I own white sneakers?" works there and in Search. It looks for words it knows, so keep it short.
-- **Love**, **Wear** and **Not for me** teach it your taste. **Style** shows what it has picked up and the styling rules it starts from, with sources.
+- **Love**, **Wear** and **Not for me** teach it your taste. **Style** shows gaps in your closet and which basics would go into the most outfits, what it has picked up, and the styling rules it starts from, with sources.
 
 ## Use it on your iPhone
 

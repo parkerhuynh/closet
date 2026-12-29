@@ -2,7 +2,7 @@ import { h, call, toast, onPhone, onChange, newId } from './dom.js';
 import { openPhoto, shrink, cutOut, lookAt, readColors, forSaving, readTag } from './photo.js';
 import { TYPES, CATEGORIES, COLORS, PATTERNS, FITS, MATERIALS, SCENTS, OCCASIONS, typeOf } from '../lib/taxonomy.js';
 import { guess, parseLabel, parseProduct, parseScent } from '../lib/read.js';
-import { suggest, pack, traits, learned, outfitKey, RULES } from '../lib/outfits.js';
+import { suggest, pack, gaps, traits, learned, outfitKey, RULES } from '../lib/outfits.js';
 import { occasionFor } from '../lib/events.js';
 import { readAsk, readSearch, fits, dayKey } from '../lib/ask.js';
 
@@ -314,7 +314,6 @@ function todayPage() {
   const key = JSON.stringify([day.date, occasion, day.event, day.must, w, [...day.skip], db.items.length, world.at, db.feedback.filter(f => f.kind === 'skip').length]);
   if (key !== shownFor) { shown = suggest(db.items, db.feedback, { occasion, tempF: w?.tempF, tempLabel: w && temp(w.tempF), rain: w?.rain >= 50, sunny: w?.sunny, mustInclude: must, skip: day.skip, today: dateOf(day.date) }); shownFor = key; }
   const { outfits, missing } = shown;
-  const names = { top: 'a top', bottom: 'bottoms', shoes: 'shoes' };
   const line = [
     w ? `Feels like ${feelsLike(w)}${w.rain >= 50 ? `, ${w.rain}% chance of rain` : ''}. ` : world.weatherError ? `${world.weatherError} ` : !db.settings.city ? [h('button', { className: 'link', onclick: () => go('#/settings') }, 'Set your city'), ' to match the weather. '] : world.loading ? 'Loading the forecast… ' : 'No forecast for this day. ',
     event ? ['Dressed for ', h('b', {}, event.title), '. '] : null, must ? ['Built around ', h('b', {}, must.name), '. ', h('button', { className: 'link', onclick: () => set({ must: null }) }, 'Use everything')] : null];
@@ -330,7 +329,7 @@ function todayPage() {
         !db.settings.calendars.length ? h('li', {}, h('button', { className: 'quiet', onclick: () => go('#/settings') }, 'Connect a calendar')) : world.calendarErrors.length ? h('li', { className: 'error' }, world.calendarErrors.join(' ')) : !events.length && !world.loading ? h('li', { className: 'quiet' }, 'No events') : null),
       h('ul', {}, dates.map((d, n) => h('li', {}, h('button', { className: d === day.date ? 'on' : '', 'aria-pressed': String(d === day.date), onclick: () => set({ date: d, event: null, occasion: null }) }, n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : dateOf(d).toLocaleDateString([], { weekday: 'long' })))))),
     h('div', { className: 'grid outfits' }, outfits.length ? outfits.map((o, n) => outfitCell(o, occasion, String(n + 1), '')) : h('div', { className: 'empty' },
-      missing.length ? [h('p', {}, `To build ${occasion.toLowerCase()} outfits${w ? ' for this weather' : ''}, your closet still needs ${missing.map(m => names[m]).join(' and ')} marked for ${occasion.toLowerCase()} use.`), h('button', { className: 'btn main', onclick: () => go('#/add') }, 'Add clothes')]
+      missing.length ? [h('p', {}, `To build ${occasion.toLowerCase()} outfits${w ? ' for this weather' : ''}, your closet still needs ${missing.map(m => SLOT_NAMES[m]).join(' and ')} marked for ${occasion.toLowerCase()} use.`), h('button', { className: 'btn main', onclick: () => go('#/add') }, 'Add clothes')]
         : [h('p', {}, must ? `Nothing new works with ${must.name} here.` : "That's every combination that works."), day.skip.size ? h('button', { className: 'btn', onclick: () => set({}) }, 'Start again') : null]),
       outfits.length > 0 && h('div', { className: 'empty' }, h('p', {}, 'Love, wear or pass on outfits and the picks shift toward your taste.'), h('button', { className: 'btn', onclick: () => { outfits.forEach(o => day.skip.add(outfitKey(o.items))); render(); scrollTo(0, 0); } }, 'Show different outfits'))));
 }
@@ -339,8 +338,9 @@ function askForm(value = '') {
   const box = h('input', { className: 'line', value, placeholder: 'Dinner tonight, or pack 5 days in Paris', 'aria-label': "What's the plan?" });
   const ask = e => {
     e.preventDefault(); if (!box.value.trim()) return;
-    const { trip: away, search, plan } = readAsk(box.value, db.settings.eventOccasions);
+    const { trip: away, search, gaps: lacking, plan } = readAsk(box.value, db.settings.eventOccasions);
     if (away) return go(`#/pack/${encodeURIComponent(box.value.trim())}`);
+    if (lacking) return go('#/style');
     if (search) { view = clothes; $('search').value = search; return go('#/closet'); }
     const last = Date.now() + 15 * 864e5;
     if (+dateOf(plan.date) > last) return toast('Outfits can be planned up to two weeks ahead.');
@@ -382,7 +382,7 @@ function packPage(id) {
   const unknown = !trip.warmth && days.filter(d => !d.w).length;
   const packed = [...bag].map(([key, times]) => ({ item: byId(key), times })), order = Object.keys(CATEGORIES);
   packed.sort((a, b) => order.indexOf(typeOf(a.item).slot) - order.indexOf(typeOf(b.item).slot));
-  const names = { top: 'a top', bottom: 'bottoms', shoes: 'shoes' }, label = d => d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  const label = d => d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
   const line = [`${label(days[0].today)} to ${label(days.at(-1).today)}. `, trip.note ? `${trip.note} ` : '', unknown && !/Loading/.test(trip.note) ? trip.note ? 'Choose how warm it will be. ' : `No forecast for ${unknown === days.length ? 'these days' : plural(unknown, 'day')} yet, so choose how warm it will be. ` : ''];
   const pick = (name, on, onclick) => h('li', {}, h('button', { className: on ? 'on' : '', 'aria-pressed': String(on), onclick }, name));
   return h('div', { className: 'page' }, intro(`${plural(trip.days, 'day')}${trip.place || trip.city ? ` in ${trip.place ?? trip.city}` : ''}`, [line, askForm(text)], plural(bag.size, 'piece')),
@@ -393,7 +393,7 @@ function packPage(id) {
       h('div', { className: 'grid outfits' }, plans.map((o, n) => {
         const d = days[n], right = h('select', { 'aria-label': `Occasion for ${label(d.today)}`, onchange: e => { trip.occasions[n] = e.target.value; render(); } }, Object.keys(OCCASIONS).map(x => h('option', { value: x, selected: x === d.occasion }, x)));
         const about = `${label(d.today)}${d.w ? `, ${feelsLike(d.w)}${d.rain ? ', rain' : ''}` : ''}`;
-        return o ? outfitCell(o, d.occasion, about, right, false) : h('article', { className: 'cell' }, h('div', { className: 'head' }, h('span', {}, about), h('span', {}), right), h('p', {}, `Your closet needs ${(missing.find(m => m.occasion === d.occasion)?.slots ?? []).map(m => names[m]).join(' and ') || 'more pieces'} for ${d.occasion.toLowerCase()} days.`));
+        return o ? outfitCell(o, d.occasion, about, right, false) : h('article', { className: 'cell' }, h('div', { className: 'head' }, h('span', {}, about), h('span', {}), right), h('p', {}, `Your closet needs ${(missing.find(m => m.occasion === d.occasion)?.slots ?? []).map(m => SLOT_NAMES[m]).join(' and ') || 'more pieces'} for ${d.occasion.toLowerCase()} days.`));
       }))));
 }
 
@@ -403,11 +403,22 @@ function savedPage() {
     h('div', { className: 'grid outfits' }, list.length ? list.map(({ f, items }) => outfitCell({ items }, f.occasion, '♥', f.occasion)) : h('div', { className: 'empty' }, h('p', {}, 'Nothing saved yet. Press Love on an outfit to keep it here.'), h('button', { className: 'btn main', onclick: () => go('#/today') }, 'See outfits'))));
 }
 
+const SLOT_NAMES = { top: 'a top', bottom: 'bottoms', shoes: 'shoes' };
+const listed = a => a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a.at(-1)}` : a[0];
+function gapSection() {
+  const owned = db.items.filter(clothes.has);
+  if (!owned.length) return null;
+  const { occasions, warm, rain, adds } = gaps(owned, db.feedback);
+  const rows = [...occasions.map(({ occasion, slots }) => [`${occasion} days`, `needs ${listed(slots.map(s => SLOT_NAMES[s]))}`]), warm && ['Cold days', 'needs a warm coat'], rain && ['Rainy days', 'needs a rain jacket or boots'],
+    ...adds.map(a => [a.name, `goes into ${plural(a.outfits, 'good outfit')} with what you own`])].filter(Boolean);
+  return h('section', {}, h('h2', {}, 'Gaps in your closet'), rows.length ? h('dl', { className: 'gaps' }, rows.map(([name, text]) => [h('dt', {}, name), h('dd', {}, text)])) : h('p', {}, 'None. You can dress for every occasion, cold and rain, and you own the basics.'));
+}
+
 function stylePage() {
   const { likes, dislikes } = learned(db.feedback, db.items), max = Math.max(...[...likes, ...dislikes].map(r => Math.abs(r.weight)), 0.01);
   const bars = (rows, cls) => h('div', { className: 'bars' }, rows.flatMap(r => { const i = h('i', { className: cls }); i.style.width = `${Math.max(3, 100 * Math.abs(r.weight) / max)}%`; return [h('span', {}, r.text), i]; }));
   const forget = h('button', { className: 'link', onclick: () => { const old = db.feedback; db.feedback = old.filter(f => f.kind === 'wear').map(f => ({ ...f, traits: [] })); save('setFeedback', db.feedback); render(); toast('Style reset. Your wear history is kept.', () => { db.feedback = old; save('setFeedback', old); render(); }); } }, 'Start over');
-  return h('div', { className: 'page' }, intro('Your style', 'What your reactions say so far, and the styling rules every outfit starts from.', plural(db.feedback.length, 'reaction')), h('div', { className: 'sections' },
+  return h('div', { className: 'page' }, intro('Your style', 'What your reactions say so far, and the styling rules every outfit starts from.', plural(db.feedback.length, 'reaction')), h('div', { className: 'sections' }, gapSection(),
     h('section', {}, h('h2', {}, 'You go for'), likes.length ? bars(likes, '') : h('p', {}, 'Nothing yet. Every time you love, wear or pass on an outfit, its colors, shapes, pieces and brands count for or against the next ones.')),
     dislikes.length > 0 && h('section', {}, h('h2', {}, 'You pass on'), h('div', { className: 'stack' }, bars(dislikes, 'no'), h('p', {}, forget))),
     RULES.map(r => h('section', {}, h('h2', {}, r.title), h('div', { className: 'stack' }, h('p', {}, r.text), h('a', { className: 'quiet', href: r.url, target: '_blank' }, r.source))))));

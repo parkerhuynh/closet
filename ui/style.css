@@ -74,6 +74,7 @@ form.ask { display: flex; gap: 12px; margin-top: 16px; }
 dl { display: grid; grid-template-columns: 110px 1fr; row-gap: 7px; margin: 24px 0; }
 dt { color: var(--quiet); }
 dd { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.gaps { grid-template-columns: 180px 1fr; margin: 0; } .gaps dt { color: inherit; }
 .row { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
 
 .ways { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--line); grid-column: 2; }

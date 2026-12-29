@@ -82,6 +82,7 @@ await step('plans and questions', async () => {
   const ask = async text => { await page.click('nav >> text=Outfits'); await page.fill('.ask input', text); await page.press('.ask input', 'Enter'); };
   await ask('do I own a navy blazer?'); await page.waitForSelector('text=Yes, you own 1 piece like that');
   await page.fill('#search', 'do I have a red gown'); await page.waitForSelector('text=No, nothing like that'); await page.fill('#search', '');
+  await ask('what am I missing?'); await page.waitForSelector('.gaps >> text=needs a warm coat');
   await ask('wedding tomorrow'); await page.waitForSelector('text=Dressed for wedding tomorrow'); assert.equal(await page.textContent('.side .on'), 'Formal');
   await ask('pack for 2 days'); await page.waitForSelector('text=Add a place'); assert.equal(await page.$$eval('.trip .cell', c => c.length), 2);
 });
