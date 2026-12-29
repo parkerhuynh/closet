@@ -69,7 +69,7 @@ await step('phone', async () => {
   await ask('putItem', { ...db.items[0], name: 'Renamed on the phone' });
   await page.click('nav >> text=Closet'); await page.waitForSelector('text=Renamed on the phone');
   // The phone's own screens: scan a piece, then its tag, then save.
-  const [scr] = await Promise.all([app.waitForEvent('window'), app.evaluate(({ BrowserWindow }, url) => { new BrowserWindow({ width: 390, height: 844 }).loadURL(url); }, value.link)]);
+  const [scr] = await Promise.all([app.waitForEvent('window'), app.evaluate(({ BrowserWindow }, url) => { new BrowserWindow({ width: 390, height: 844 }).loadURL(url); }, `${base}/ui/index.html`)]);
   scr.setDefaultTimeout(40000); scr.on('pageerror', e => { console.error(e); process.exitCode = 1; });
   const camera = 'nav input[capture=environment]';
   await scr.setInputFiles(camera, fixture('photo-2.jpg')); await scr.waitForSelector('.tools >> text=Keep background');
