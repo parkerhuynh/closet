@@ -17,6 +17,7 @@ Browse your own clothes like a store, and get outfits for the weather and what's
 - **Closet** filters by category, type, color, size, use, brand, material, pattern, fit and your own tags.
 - **Cologne** is a shelf of its own, filtered by scent, use, brand and size. Outfits include one that suits the occasion and the weather.
 - **Outfits** suggests looks for an occasion, a calendar event or a day this week. Set your city and paste a private calendar link in **Settings**.
+- **Ask** in the box on the Outfits page: "dinner tonight" or "wedding on Saturday" gives looks for that plan, and "pack for 5 days in Paris" gives a packing list and an outfit a day from as few pieces as it can. "Do I own white sneakers?" works there and in Search. It looks for words it knows, so keep it short.
 - **Love**, **Wear** and **Not for me** teach it your taste. **Style** shows what it has picked up and the styling rules it starts from, with sources.
 
 ## Use it on your iPhone
@@ -33,9 +34,9 @@ The phone talks directly to the Mac, with nothing in the cloud. That means Close
 
 Two image models run when you add a photo: one fills in the piece's type and pattern, the other removes the background. They ship inside the app and run on your Mac, so photos aren't sent anywhere and there's nothing to pay per photo. Others trained them, and not on your photos ([details](model/README.md)).
 
-Everything else is plain rules. Search and filters are text and tag matching. Outfits are scored by published styling rules (`lib/outfits.js`) plus a small statistical weight for each color, piece and pairing you react to. Tags are read by Tesseract, a text scanner bundled in the app. Nothing calls an online AI service.
+Everything else is plain rules. Search, filters and the box on the Outfits page match words and tags (`lib/ask.js`). Outfits are scored by published styling rules (`lib/outfits.js`) plus a small statistical weight for each color, piece and pairing you react to. Tags are read by Tesseract, a text scanner bundled in the app. Nothing calls an online AI service.
 
-Your closet, photos and reactions stay in `~/Library/Application Support/Closet/closet`. The app goes online only for the forecast and city search (Open-Meteo), your calendar link, and product links you paste.
+Your closet, photos and reactions stay in `~/Library/Application Support/Closet/closet`. The app goes online only for the forecast and city search (Open-Meteo), the place you're packing for, your calendar link, and product links you paste.
 
 ## Develop
 

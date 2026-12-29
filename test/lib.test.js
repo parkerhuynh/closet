@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { guess, parseLabel, parseProduct, parseScent } from '../lib/read.js';
-import { suggest, learn, learned, traits, outfitKey, warmthNeeded } from '../lib/outfits.js';
+import { suggest, pack, learn, learned, traits, outfitKey, warmthNeeded } from '../lib/outfits.js';
 import { parseCalendar, parseForecast } from '../lib/day.js';
 import { occasionFor } from '../lib/events.js';
+import { readAsk, readSearch, fits } from '../lib/ask.js';
 import { TYPES, COLORS, OCCASIONS } from '../lib/taxonomy.js';
 
 test('reads clothing details from product titles', () => {
@@ -160,4 +161,31 @@ test('expands calendars', () => {
 test('groups the forecast by day', () => {
   const d = parseForecast({ hourly: { time: ['2026-12-25T23:00', '2026-12-26T00:00'], apparent_temperature: [22.3, 22.6], temperature_2m: [30, 31], precipitation_probability: [0, null], weather_code: [0, 3] } });
   assert.deepEqual(d['2026-12-26'], [{ hour: 0, feels: 22.6, temp: 31, rain: 0, code: 3 }]);
+});
+
+test('reads plans, trips and questions', () => {
+  const now = new Date(2026, 11, 29, 9), ask = t => readAsk(t, {}, now); // a Tuesday
+  const { plan } = ask('dinner tonight');
+  assert.deepEqual([plan.date, plan.occasion, new Date(plan.start).getHours()], ['2026-12-29', 'Night out', 18]);
+  assert.deepEqual([ask('wedding on Saturday').plan.date, ask('wedding on Saturday').plan.occasion], ['2027-01-02', 'Formal']);
+  assert.equal(new Date(ask('interview tomorrow at 10am').plan.start).getHours(), 10);
+  assert.equal(ask('xyzzy').plan.occasion, null);
+  assert.deepEqual(ask('pack for 5 days in Paris').trip, { days: 5, city: 'Paris', start: null, occasion: 'Casual' });
+  assert.deepEqual(ask('5 day trip to New York for work from Jan 4').trip, { days: 5, city: 'New York', start: '2027-01-04', occasion: 'Work' });
+  assert.deepEqual(ask('a weekend in Rio de Janeiro').trip, { days: 3, city: 'Rio de Janeiro', start: null, occasion: 'Casual' });
+  assert.equal(ask('4 nights in Tokyo').trip.days, 5); assert.equal(ask('pack 90 days').trip.days, 14); assert.equal(ask('What to pack for Paris in March').trip.city, 'Paris');
+  assert.equal(ask('do I own white sneakers?').search, 'do I own white sneakers?');
+  assert.deepEqual(readSearch('Do I own any white sneakers?'), { asked: true, words: ['white', 'sneaker'] });
+  assert.ok(fits('black puffer outerwear', readSearch('do I have a black jacket?'))); assert.ok(!fits('black puffer outerwear', readSearch('black jacket')));
+  assert.deepEqual(readSearch('white sneakers'), { asked: false, words: ['white', 'sneakers'] });
+});
+
+test('packs light', () => {
+  const days = Array.from({ length: 5 }, () => ({ occasion: 'Casual', tempF: 60 })), { days: plans, bag } = pack(closet, [], days);
+  assert.equal(new Set(plans.map(o => outfitKey(o.items))).size, 5);
+  const count = slot => closet.filter(i => bag.has(i.id) && TYPES[i.type].slot === slot).length;
+  assert.ok(count('shoes') <= 2 && count('bottom') <= 3, `${count('shoes')} shoes, ${count('bottom')} bottoms`);
+  const separate = new Set(suggest(closet, [], { occasion: 'Casual', tempF: 60 }, 5).outfits.flatMap(o => o.items.map(i => i.id)));
+  assert.ok(bag.size <= separate.size, `${bag.size} packed, ${separate.size} without packing light`);
+  assert.deepEqual(pack([], [], days).missing[0].slots, ['top', 'bottom', 'shoes']);
 });

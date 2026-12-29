@@ -2,8 +2,9 @@ import { h, call, toast, onPhone, onChange, newId } from './dom.js';
 import { openPhoto, shrink, cutOut, lookAt, readColors, forSaving, readTag } from './photo.js';
 import { TYPES, CATEGORIES, COLORS, PATTERNS, FITS, MATERIALS, SCENTS, OCCASIONS, typeOf } from '../lib/taxonomy.js';
 import { guess, parseLabel, parseProduct, parseScent } from '../lib/read.js';
-import { suggest, traits, learned, outfitKey, RULES } from '../lib/outfits.js';
+import { suggest, pack, traits, learned, outfitKey, RULES } from '../lib/outfits.js';
 import { occasionFor } from '../lib/events.js';
+import { readAsk, readSearch, fits, dayKey } from '../lib/ask.js';
 
 const $ = id => document.getElementById(id);
 let db;
@@ -37,10 +38,10 @@ let view = clothes;
 const facet = (name, item) => (view.facets[name](item) ?? []).filter(Boolean);
 const matches = (item, except) => {
   if (view.favorites && !item.favorite) return false;
-  const words = $('search').value.toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length) {
+  const search = readSearch($('search').value);
+  if (search.words.length) {
     const text = [item.name, item.notes, ...Object.keys(view.facets).flatMap(f => facet(f, item))].join(' ').toLowerCase();
-    if (!words.every(w => text.includes(w))) return false;
+    if (!fits(text, search)) return false;
   }
   return Object.entries(view.filters).every(([name, set]) => name === except || !set.size || facet(name, item).some(v => set.has(v)));
 };
@@ -61,8 +62,9 @@ function closetPage(which) {
   };
   const filtered = picked.length || view.favorites || $('search').value.trim();
   const clear = () => { view.filters = {}; view.favorites = false; $('search').value = ''; render(); };
+  const question = readSearch($('search').value), asked = question.asked && question.words.length > 0;
   const summary = !all.length ? `Nothing here yet. Add ${view === colognes ? 'photos of your bottles' : 'photos of your clothes, their tags,'} or links to where you bought them.`
-    : filtered ? [plural(items.length, view.word), ' of ', String(all.length), '. ', h('button', { className: 'link', onclick: clear }, 'Show everything')]
+    : filtered ? [asked ? items.length ? `Yes, you own ${plural(items.length, view.word)} like that. ` : 'No, nothing like that in here. ' : `${plural(items.length, view.word)} of ${all.length}. `, h('button', { className: 'link', onclick: clear }, 'Show everything')]
       : [view === clothes ? ['Mostly ', top('Type'), ' in ', top('Color')] : top('Scent').length ? ['Mostly ', top('Scent')] : 'Add scents to sort these and match them to the weather', top('Brand').length ? ['. Brands include ', top('Brand')] : '', '.'];
   const group = name => {
     const n = new Map(); all.filter(i => matches(i, name)).forEach(i => facet(name, i).forEach(v => n.set(v, (n.get(v) ?? 0) + 1)));
@@ -239,11 +241,12 @@ function editPage() {
 
 // ---------- Today ----------
 
-const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const day = { date: dayKey(), occasion: null, event: null, must: null, skip: new Set(), known: dayKey() };
+const day = { date: dayKey(), occasion: null, event: null, must: null, plan: null, skip: new Set(), known: dayKey() };
 const world = { weather: null, weatherError: '', events: [], calendarErrors: [], at: 0, loading: false };
 const dateOf = key => new Date(`${key}T12:00:00`);
 const temp = f => db.settings.units === 'C' ? `${Math.round((f - 32) * 5 / 9)}°C` : `${Math.round(f)}°F`;
+
+const feelsLike = w => temp(w.low) === temp(w.high) ? temp(w.high) : `${temp(w.low)} to ${temp(w.high)}`;
 
 async function refreshWorld(force) {
   if (world.loading || (!force && Date.now() - world.at < 30 * 60e3)) return;
@@ -261,8 +264,8 @@ async function refreshWorld(force) {
 const eventsOn = key => { const a = new Date(`${key}T00:00:00`), b = new Date(a); b.setDate(b.getDate() + 1); return world.events.filter(e => new Date(e.start) < b && (new Date(e.end) > a || new Date(e.start) >= a)); };
 const eventId = e => e.start + e.title;
 
-function weatherFor(key, event) {
-  const hours = world.weather?.[key];
+function weatherFor(key, event, forecast = world.weather) {
+  const hours = forecast?.[key];
   if (!hours?.length) return null;
   const now = key === dayKey() ? new Date().getHours() : 0;
   let from = Math.max(8, Math.min(now, 20)), to = 21;
@@ -279,7 +282,7 @@ function react(kind, items, occasion, date = new Date().toISOString()) {
 }
 const undo = f => { db.feedback = db.feedback.filter(x => x.id !== f.id); save('removeFeedback', f.id); render(); };
 
-function outfitCell(o, occasion, label, right) {
+function outfitCell(o, occasion, label, right, acts = true) {
   const order = ['outer', 'layer', 'top', 'full', 'bottom', 'shoes'], core = o.items.filter(i => typeOf(i).slot !== 'accessory').sort((a, b) => order.indexOf(typeOf(a).slot) - order.indexOf(typeOf(b).slot));
   const extras = o.items.filter(i => typeOf(i).slot === 'accessory'), same = f => f.items.slice().sort().join() === o.items.map(i => i.id).sort().join();
   const loved = db.feedback.find(f => f.kind === 'love' && same(f)), worn = db.feedback.find(f => f.kind === 'wear' && same(f) && f.date.startsWith(day.date));
@@ -289,7 +292,7 @@ function outfitCell(o, occasion, label, right) {
     h('div', { className: 'look' }, core.map((i, n) => pic(i, n === core.length - 1 && core.length % 2 ? 'wide' : ''))),
     extras.length > 0 && h('div', { className: 'extras' }, extras.map(i => pic(i))),
     o.reasons && h('ul', { className: 'why' }, o.reasons.map(r => h('li', {}, r))),
-    h('div', { className: 'acts' },
+    acts && h('div', { className: 'acts' },
       h('button', { className: worn ? 'on' : '', 'aria-pressed': String(!!worn), onclick: () => { if (worn) return undo(worn); const f = react('wear', o.items, occasion, `${day.date}T${new Date().toTimeString().slice(0, 8)}`); toast(day.date === dayKey() ? 'Logged as worn today' : 'Planned and logged for that day', () => undo(f)); render(); } }, worn ? 'Wearing' : 'Wear'),
       h('button', { className: loved ? 'on' : '', 'aria-pressed': String(!!loved), onclick: () => { if (loved) return undo(loved); react('love', o.items, occasion); toast('Saved. More like this from now on.'); render(); } }, loved ? '♥ Loved' : 'Love'),
       h('button', { onclick: () => { if (loved) undo(loved); const f = react('skip', o.items, occasion); shownFor = null; toast("Got it. You won't see that one again.", () => { shownFor = null; undo(f); }); render(); } }, 'Not for me')));
@@ -306,18 +309,18 @@ function todayPage() {
     const ahead = events.filter(e => new Date(e.end) > new Date()).map(e => [e, occasionFor(e, saved)]).filter(([, o]) => o && o !== 'Athletic').sort((a, b) => OCCASIONS[b[1]].target - OCCASIONS[a[1]].target)[0];
     if (ahead) { day.occasion = ahead[1]; day.event = eventId(ahead[0]); }
   }
-  const occasion = day.occasion ?? 'Casual', event = events.find(e => eventId(e) === day.event), w = weatherFor(day.date, event), must = byId(day.must);
+  const occasion = day.occasion ?? 'Casual', event = [...events, day.plan].find(e => e && eventId(e) === day.event), w = weatherFor(day.date, event), must = byId(day.must);
   const set = change => { Object.assign(day, change); day.skip = new Set(); render(); };
   const key = JSON.stringify([day.date, occasion, day.event, day.must, w, [...day.skip], db.items.length, world.at, db.feedback.filter(f => f.kind === 'skip').length]);
   if (key !== shownFor) { shown = suggest(db.items, db.feedback, { occasion, tempF: w?.tempF, tempLabel: w && temp(w.tempF), rain: w?.rain >= 50, sunny: w?.sunny, mustInclude: must, skip: day.skip, today: dateOf(day.date) }); shownFor = key; }
   const { outfits, missing } = shown;
   const names = { top: 'a top', bottom: 'bottoms', shoes: 'shoes' };
   const line = [
-    w ? `Feels like ${temp(w.low) === temp(w.high) ? '' : `${temp(w.low)} to `}${temp(w.high)}${w.rain >= 50 ? `, ${w.rain}% chance of rain` : ''}. ` : world.weatherError ? `${world.weatherError} ` : !db.settings.city ? [h('button', { className: 'link', onclick: () => go('#/settings') }, 'Set your city'), ' to match the weather. '] : world.loading ? 'Loading the forecast… ' : 'No forecast for this day. ',
+    w ? `Feels like ${feelsLike(w)}${w.rain >= 50 ? `, ${w.rain}% chance of rain` : ''}. ` : world.weatherError ? `${world.weatherError} ` : !db.settings.city ? [h('button', { className: 'link', onclick: () => go('#/settings') }, 'Set your city'), ' to match the weather. '] : world.loading ? 'Loading the forecast… ' : 'No forecast for this day. ',
     event ? ['Dressed for ', h('b', {}, event.title), '. '] : null, must ? ['Built around ', h('b', {}, must.name), '. ', h('button', { className: 'link', onclick: () => set({ must: null }) }, 'Use everything')] : null];
   const dates = Array.from({ length: 7 }, (_, n) => { const d = new Date(); d.setDate(d.getDate() + n); return dayKey(d); });
   const time = e => e.allDay ? 'All day' : new Date(e.start).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  return h('div', { className: 'page' }, intro(dateOf(day.date).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }), line, plural(outfits.length, 'outfit')),
+  return h('div', { className: 'page' }, intro(dateOf(day.date).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }), [line, askForm()], plural(outfits.length, 'outfit')),
     h('aside', { className: 'side', 'aria-label': 'Occasion and day' },
       h('ul', {}, Object.keys(OCCASIONS).map(o => h('li', {}, h('button', { className: o === occasion ? 'on' : '', 'aria-pressed': String(o === occasion), onclick: () => {
         // Correcting the occasion of a selected event teaches the app about that event.
@@ -330,6 +333,68 @@ function todayPage() {
       missing.length ? [h('p', {}, `To build ${occasion.toLowerCase()} outfits${w ? ' for this weather' : ''}, your closet still needs ${missing.map(m => names[m]).join(' and ')} marked for ${occasion.toLowerCase()} use.`), h('button', { className: 'btn main', onclick: () => go('#/add') }, 'Add clothes')]
         : [h('p', {}, must ? `Nothing new works with ${must.name} here.` : "That's every combination that works."), day.skip.size ? h('button', { className: 'btn', onclick: () => set({}) }, 'Start again') : null]),
       outfits.length > 0 && h('div', { className: 'empty' }, h('p', {}, 'Love, wear or pass on outfits and the picks shift toward your taste.'), h('button', { className: 'btn', onclick: () => { outfits.forEach(o => day.skip.add(outfitKey(o.items))); render(); scrollTo(0, 0); } }, 'Show different outfits'))));
+}
+
+function askForm(value = '') {
+  const box = h('input', { className: 'line', value, placeholder: 'Dinner tonight, or pack 5 days in Paris', 'aria-label': "What's the plan?" });
+  const ask = e => {
+    e.preventDefault(); if (!box.value.trim()) return;
+    const { trip: away, search, plan } = readAsk(box.value, db.settings.eventOccasions);
+    if (away) return go(`#/pack/${encodeURIComponent(box.value.trim())}`);
+    if (search) { view = clothes; $('search').value = search; return go('#/closet'); }
+    const last = Date.now() + 15 * 864e5;
+    if (+dateOf(plan.date) > last) return toast('Outfits can be planned up to two weeks ahead.');
+    if (!plan.occasion) toast("Not sure how dressy that is, so these are casual. Pick an occasion and I'll remember it.");
+    Object.assign(day, { known: dayKey(), date: plan.date, plan, event: eventId(plan), occasion: plan.occasion ?? 'Casual', skip: new Set() });
+    if (location.hash === '#/today') render(); else go('#/today');
+  };
+  return h('form', { className: 'ask', onsubmit: ask }, box, h('button', { className: 'btn' }, 'Go'));
+}
+
+// ---------- Packing ----------
+
+const WARMTH = { Hot: 85, Warm: 72, Cool: 55, Cold: 35 };
+let trip = null;
+/** The address holds the sentence, so a trip survives a reload and can be reopened from the phone. */
+async function openTrip(text) {
+  const { trip: found } = readAsk(text, {}), start = found?.start ?? dayKey(new Date(Date.now() + 864e5));
+  const mine = trip = { text, ...(found ?? { days: 3, city: null, occasion: 'Casual' }), start, occasions: null, warmth: null, forecast: null, place: null, note: '' };
+  mine.occasions = Array(mine.days).fill(mine.occasion);
+  if (!mine.city) { mine.note = 'Add a place, such as "in Paris", to use its forecast.'; return; }
+  mine.note = 'Loading the forecast…';
+  try {
+    const [place] = await call('findCity', mine.city);
+    if (!place) mine.note = `No place called ${mine.city} was found.`;
+    else { mine.place = place.name; mine.forecast = await call('forecast', place); mine.note = ''; }
+  } catch { mine.note = "The forecast couldn't be loaded."; }
+  if (trip === mine && location.hash.startsWith('#/pack')) render();
+}
+function packPage(id) {
+  let text = ''; try { text = decodeURIComponent(id ?? ''); } catch { /* a mangled address starts an empty trip */ }
+  if (trip?.text !== text) openTrip(text);
+  const days = trip.occasions.map((occasion, n) => {
+    const d = dateOf(trip.start); d.setDate(d.getDate() + n);
+    const date = dayKey(d), w = trip.warmth ? null : weatherFor(date, { allDay: true }, trip.forecast);
+    const tempF = trip.warmth ? WARMTH[trip.warmth] : w?.tempF;
+    return { date, occasion, w, tempF, tempLabel: tempF == null ? null : trip.warmth ? `${trip.warmth.toLowerCase()} weather` : temp(tempF), rain: w?.rain >= 50, sunny: w?.sunny, today: d };
+  });
+  const { days: plans, bag, missing } = pack(db.items, db.feedback, days);
+  const unknown = !trip.warmth && days.filter(d => !d.w).length;
+  const packed = [...bag].map(([key, times]) => ({ item: byId(key), times })), order = Object.keys(CATEGORIES);
+  packed.sort((a, b) => order.indexOf(typeOf(a.item).slot) - order.indexOf(typeOf(b.item).slot));
+  const names = { top: 'a top', bottom: 'bottoms', shoes: 'shoes' }, label = d => d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  const line = [`${label(days[0].today)} to ${label(days.at(-1).today)}. `, trip.note ? `${trip.note} ` : '', unknown && !/Loading/.test(trip.note) ? trip.note ? 'Choose how warm it will be. ' : `No forecast for ${unknown === days.length ? 'these days' : plural(unknown, 'day')} yet, so choose how warm it will be. ` : ''];
+  const pick = (name, on, onclick) => h('li', {}, h('button', { className: on ? 'on' : '', 'aria-pressed': String(on), onclick }, name));
+  return h('div', { className: 'page' }, intro(`${plural(trip.days, 'day')}${trip.place || trip.city ? ` in ${trip.place ?? trip.city}` : ''}`, [line, askForm(text)], plural(bag.size, 'piece')),
+    h('aside', { className: 'side', 'aria-label': 'Weather' }, h('ul', {}, pick('Use the forecast', !trip.warmth, () => { trip.warmth = null; render(); }), Object.keys(WARMTH).map(k => pick(k, trip.warmth === k, () => { trip.warmth = k; render(); })))),
+    h('div', { className: 'trip' },
+      packed.length > 0 && h('section', { className: 'bag' }, h('h2', {}, 'Pack'), h('ul', {}, packed.map(({ item, times }) => h('li', {}, h('button', { onclick: () => go(`#/item/${item.id}`) }, item.name), times > 1 && h('span', { className: 'quiet' }, ` worn ${times} days`))),
+        h('li', {}, `Underwear and socks for ${plural(trip.days, 'day')}`))),
+      h('div', { className: 'grid outfits' }, plans.map((o, n) => {
+        const d = days[n], right = h('select', { 'aria-label': `Occasion for ${label(d.today)}`, onchange: e => { trip.occasions[n] = e.target.value; render(); } }, Object.keys(OCCASIONS).map(x => h('option', { value: x, selected: x === d.occasion }, x)));
+        const about = `${label(d.today)}${d.w ? `, ${feelsLike(d.w)}${d.rain ? ', rain' : ''}` : ''}`;
+        return o ? outfitCell(o, d.occasion, about, right, false) : h('article', { className: 'cell' }, h('div', { className: 'head' }, h('span', {}, about), h('span', {}), right), h('p', {}, `Your closet needs ${(missing.find(m => m.occasion === d.occasion)?.slots ?? []).map(m => names[m]).join(' and ') || 'more pieces'} for ${d.occasion.toLowerCase()} days.`));
+      }))));
 }
 
 function savedPage() {
@@ -398,7 +463,7 @@ function render() {
   const focus = document.activeElement?.closest('main') ? [...document.querySelectorAll('main button, main input, main select')].indexOf(document.activeElement) : -1;
   const side = document.querySelector('.side')?.scrollTop;
   $('nav').replaceChildren(...links(NAV)); $('side-nav').replaceChildren(...links([[addLink(), 'Add'], ['#/settings', 'Settings']]));
-  $('main').replaceChildren({ item: () => itemPage(id), cologne: () => closetPage(colognes), add: () => addPage(id), edit: editPage, today: todayPage, saved: savedPage, style: stylePage, settings: settingsPage }[page]?.() ?? closetPage(clothes));
+  $('main').replaceChildren({ item: () => itemPage(id), cologne: () => closetPage(colognes), add: () => addPage(id), edit: editPage, today: todayPage, pack: () => packPage(id), saved: savedPage, style: stylePage, settings: settingsPage }[page]?.() ?? closetPage(clothes));
   const next = document.querySelector('.side'); if (next && side) next.scrollTop = side;
   if (focus >= 0) document.querySelectorAll('main button, main input, main select')[focus]?.focus({ preventScroll: true });
 }

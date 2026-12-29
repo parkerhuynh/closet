@@ -78,10 +78,20 @@ await step('cologne', async () => {
   await page.waitForSelector('.cell >> text=Test scent'); assert.ok(await page.$('.side >> text=Citrus'));
   await page.click('nav >> text=Closet'); await page.waitForSelector('text=Renamed on the phone'); assert.equal(await page.$('.cell >> text=Test scent'), null);
 });
+await step('plans and questions', async () => {
+  const ask = async text => { await page.click('nav >> text=Outfits'); await page.fill('.ask input', text); await page.press('.ask input', 'Enter'); };
+  await ask('do I own a navy blazer?'); await page.waitForSelector('text=Yes, you own 1 piece like that');
+  await page.fill('#search', 'do I have a red gown'); await page.waitForSelector('text=No, nothing like that'); await page.fill('#search', '');
+  await ask('wedding tomorrow'); await page.waitForSelector('text=Dressed for wedding tomorrow'); assert.equal(await page.textContent('.side .on'), 'Formal');
+  await ask('pack for 2 days'); await page.waitForSelector('text=Add a place'); assert.equal(await page.$$eval('.trip .cell', c => c.length), 2);
+});
 if (process.env.LIVE) {
   await step('live weather', async () => {
     await page.click('text=Settings'); await page.fill('[aria-label=City]', 'Chicago'); await page.click('text=Find city'); await page.click('button:has-text("Chicago, Illinois")');
     await page.click('nav >> text=Outfits'); await page.waitForSelector('text=/Feels like -?\\d+/');
+  });
+  await step('live trip', async () => {
+    await page.fill('.ask input', 'pack for 3 days in Paris'); await page.press('.ask input', 'Enter'); await page.waitForSelector('text=3 days in Paris, '); await page.waitForSelector('.trip >> text=/-?\\d+°F/');
   });
   await step('live calendar', async () => {
     await page.click('text=Settings'); await page.fill('[aria-label="Calendar link"]', 'https://calendar.google.com/calendar/ical/en.usa%23holiday%40group.v.calendar.google.com/public/basic.ics');
