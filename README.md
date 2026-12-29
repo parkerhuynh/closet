@@ -55,4 +55,4 @@ npm test         # rules, tag reading, calendar
 npm run dist     # build the .dmg (on a Mac)
 ```
 
-To publish an update, put its patch notes in `NOTES.md`, one `- ` line each, and push to `main`. GitHub builds the app, tests it, updates the previous release to it with clothes saved, and only then publishes it. Pushing anything else publishes nothing, and **Run workflow** on the [builds page](../../actions/workflows/release.yml) builds and tests without publishing.
+To publish an update, put its patch notes in `NOTES.md`, one `- ` line each, and push to `main`. GitHub builds the app, tests it, updates the previous release to it with clothes saved, and only then publishes it. Pushing anything else publishes nothing, and **Run workflow** on the [builds page](../../actions/workflows/release.yml) builds and tests without publishing, unless you tick **Publish**.

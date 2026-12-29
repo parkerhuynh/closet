@@ -1,10 +1,12 @@
 name: Build the Mac app
 on:
-  # Changing the notes on main publishes a release. A run started by hand only builds and tests.
+  # Changing the notes on main publishes a release. A run started by hand only builds and tests, unless you tick Publish.
   push:
     branches: [main]
     paths: [NOTES.md]
   workflow_dispatch:
+    inputs:
+      publish: { type: boolean, default: false, description: Publish it if the tests pass }
 permissions:
   contents: write
 concurrency: release
@@ -40,7 +42,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: Closet, path: dist/*.dmg }
       - name: Publish the release
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.publish
         run: |
           { cat NOTES.md; printf '\nNew here? Download **Closet-arm64.dmg** and follow the [install steps](https://github.com/%s#install). If you have Closet already, it updates itself.\n' "$GITHUB_REPOSITORY"; } > body.md
           gh release create "v1.0.$GITHUB_RUN_NUMBER" dist/Closet-arm64.dmg dist/Closet-arm64.zip --target "$GITHUB_SHA" --title "Closet 1.0.$GITHUB_RUN_NUMBER" --notes-file body.md
